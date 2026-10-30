@@ -3485,24 +3485,21 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     c = meanOf(yTarget2) - colMeans.reduce((sum, m, j) => sum + step2.coeffs[j] * shrink * m, 0);
   }
 
-  function oneStepWForecast(wHist, eHist) {
+  // Forecast from the first `end` entries of wHist only (reads wHist[end-lag]),
+  // so callers don't have to slice a prefix copy for every step.
+  function oneStepWForecastAt(wHist, end, eHist) {
     let v = c;
-    arLags.forEach((lag, idx) => { v += phis[idx] * wHist[wHist.length - lag]; });
+    arLags.forEach((lag, idx) => { v += phis[idx] * wHist[end - lag]; });
     maLags.forEach((lag, idx) => { v += thetas[idx] * (eHist.length >= lag ? eHist[eHist.length - lag] : 0); });
     return v;
   }
+  function oneStepWForecast(wHist, eHist) { return oneStepWForecastAt(wHist, wHist.length, eHist); }
   function rebuildEHistory(wHist) {
     if (!maLags.length) return [];
     const eh = [];
     const minHist = arLags.length ? Math.max(...arLags) : 1;
-    for (let t = minHist; t < wHist.length; t++) { eh.push(wHist[t] - oneStepWForecast(wHist.slice(0, t), eh)); }
+    for (let t = minHist; t < wHist.length; t++) { eh.push(wHist[t] - oneStepWForecastAt(wHist, t, eh)); }
     return eh;
-  }
-  function forecastWSteps(wHistoryInit, eHistoryInit, steps) {
-    const wh = wHistoryInit.slice(), eh = eHistoryInit.slice();
-    const forecasts = [];
-    for (let i = 0; i < steps; i++) { const v = oneStepWForecast(wh, eh); wh.push(v); eh.push(0); forecasts.push(v); }
-    return forecasts;
   }
   // Integrates ONE new w-level value all the way back up to yForArima scale,
   // appending the new value at every stage's history along the way --
@@ -3516,7 +3513,7 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
       const hist = stageHistories[k];
       vals[k] = hist[hist.length - stageLags[k]] + vals[k + 1];
     }
-    for (let k = 0; k <= L; k++) stageHistories[k] = stageHistories[k].concat([vals[k]]);
+    for (let k = 0; k <= L; k++) stageHistories[k].push(vals[k]);
     return vals[0];
   }
 
@@ -3561,16 +3558,62 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     }
   }
 
+  // Differencing chain and one-step error history for the known-previous-y
+  // path, kept across predict() calls and only EXTENDED as yHistory grows.
+  // Appending a row never changes earlier entries (each differenced value
+  // depends only on rows up to it; each error only on w[0..t] and earlier
+  // errors), so this replaces rebuilding both from scratch on every call
+  // (O(n) per call, O(n^2) over a CHECK window) with an O(1) update that
+  // produces bit-identical values.
+  const knownState = { levels: null, eh: [], nextT: arLags.length ? maxArLag : 1 };
+  function ensureKnownLevels() {
+    if (knownState.levels) return;
+    knownState.levels = [yHistory];
+    for (const lag of stageLags) knownState.levels.push(diffByLag(knownState.levels[knownState.levels.length - 1], lag));
+  }
+  function pushKnownY(y) {
+    ensureKnownLevels();
+    yHistory.push(y); // levels[0] IS yHistory, so this extends stage 0 too
+    for (let k = 1; k <= L; k++) {
+      const prev = knownState.levels[k - 1], lag = stageLags[k - 1];
+      if (prev.length > lag) knownState.levels[k].push(prev[prev.length - 1] - prev[prev.length - 1 - lag]);
+    }
+  }
+  function extendEHistory(wHist) {
+    if (!maLags.length) return knownState.eh;
+    const eh = knownState.eh;
+    for (let t = knownState.nextT; t < wHist.length; t++) eh.push(wHist[t] - oneStepWForecastAt(wHist, t, eh));
+    if (wHist.length > knownState.nextT) knownState.nextT = wHist.length;
+    return eh;
+  }
+  // Blind multi-step recursion from the end of training, cached and only
+  // extended as far as the furthest step anyone has asked for. The
+  // exogenous contribution is NOT cached here (it depends on the row passed
+  // to each predict call); it is added per call below.
+  const farState = { wh: w.slice(), eh: eProxy ? eProxy.slice() : [], stageHistories: levelsStatic.map(arr => arr.slice()), baseForecasts: [] };
+  function baseForecastsUpTo(steps) {
+    const { wh, eh, stageHistories, baseForecasts } = farState;
+    while (baseForecasts.length < steps) {
+      const v = oneStepWForecast(wh, eh); wh.push(v); eh.push(0);
+      baseForecasts.push(appendForecastStep(stageHistories, v));
+    }
+    return baseForecasts;
+  }
+
   const predict = (x, knownPrevY, futureExogRow) => {
     if (typeof knownPrevY === 'number' && Number.isFinite(knownPrevY)) {
-      if (knownPrevY !== yHistory[yHistory.length - 1]) yHistory.push(knownPrevY);
-      const yHistForArima = exogFit && futureExogRow ? yHistory.map((y, i) => i === yHistory.length - 1 ? y - exogFit.predict(futureExogRow) : y) : yHistory;
-      const levels = [yHistForArima];
-      for (const lag of stageLags) levels.push(diffByLag(levels[levels.length - 1], lag));
+      ensureKnownLevels();
+      if (knownPrevY !== yHistory[yHistory.length - 1]) pushKnownY(knownPrevY);
+      const adjustLast = !!(exogFit && futureExogRow);
+      // With a future exogenous row the LAST history value is swapped for its
+      // exog-adjusted version on every call, which isn't prefix-stable --
+      // that rare case still rebuilds from scratch exactly as before.
+      const levels = adjustLast ? [yHistory.map((y, i) => i === yHistory.length - 1 ? y - exogFit.predict(futureExogRow) : y)] : knownState.levels;
+      if (adjustLast) for (const lag of stageLags) levels.push(diffByLag(levels[levels.length - 1], lag));
       const wHist = levels[L];
       const minNeededHere = maxArLag + (maLags.length ? maxMaLag : 0) + 1;
       if (wHist.length <= minNeededHere) return yHistory[yHistory.length - 1];
-      const eHist = rebuildEHistory(wHist);
+      const eHist = adjustLast ? rebuildEHistory(wHist) : extendEHistory(wHist);
       let v = oneStepWForecast(wHist, eHist);
       for (let k = L - 1; k >= 0; k--) v = levels[k][levels[k].length - stageLags[k]] + v;
       return v + exogAt(futureExogRow || lastExogRow);
@@ -3589,11 +3632,10 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     const rawSteps = (x - lastX) / avgStep;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
     const stepsHi = stepsLo + 1;
-    const wForecasts = forecastWSteps(w, eProxy ? eProxy.slice() : [], stepsHi);
-    const stageHistories = levelsStatic.map(arr => arr.slice());
-    const levelForecasts = wForecasts.map(wv => appendForecastStep(stageHistories, wv) + exogAt(futureExogRow || lastExogRow));
-    const yLo = stepsLo === 0 ? ys[n - 1] : levelForecasts[stepsLo - 1];
-    const yHi = levelForecasts[stepsHi - 1];
+    const baseForecasts = baseForecastsUpTo(stepsHi);
+    const exogNow = exogAt(futureExogRow || lastExogRow);
+    const yLo = stepsLo === 0 ? ys[n - 1] : baseForecasts[stepsLo - 1] + exogNow;
+    const yHi = baseForecasts[stepsHi - 1] + exogNow;
     const frac = rawSteps - stepsLo;
     return yLo + frac * (yHi - yLo);
   };
