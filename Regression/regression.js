@@ -5274,6 +5274,11 @@ const ROBUST_REFIT_LOGLINEAR_THRESHOLDS = {
 // reuses the same mechanism but hasn't been separately re-validated at
 // those degrees.
 function fitRobustPolynomial(xs, ys, degree, distName, nu, iterations = 20) {
+  // Cauchy IS a Student-t with 1 degree of freedom. chooseErrorDistribution can
+  // pick it, but this loop only knows Laplace and Student-t -- without this a
+  // Cauchy pick left nu=null and sigma2 uninitialized, so every weight (and
+  // so every refit coefficient) came out NaN.
+  if (distName === 'Cauchy') { distName = 'Student-t'; nu = 1; }
   let fit = fitPolynomial(xs, ys, degree);
   let sigma2 = null;
   if (distName === 'Student-t') {
@@ -5318,7 +5323,7 @@ function maybeRobustRefit(fit, xs, ys, degree) {
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
   const refit = fitRobustPolynomial(xs, ys, degree, errDist.best.name, nu);
-  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : 'Student-t IRLS';
+  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : errDist.best.name === 'Cauchy' ? 'Cauchy (Student-t, df=1) IRLS' : 'Student-t IRLS';
   return {
     fit: refit,
     switched: true,
@@ -5382,11 +5387,19 @@ function maybeRobustRefitLogLinear(fit, xs, ys, kind) {
     return { fit, switched: false };
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
-  const txs = xs.map(transform.toX), tys = ys.map(transform.toY);
+  // fitLogarithmic shifts X by `shift` when the data has values at or below
+  // 0 (ln needs x+shift > 0); the refit has to apply the same shift, or ln
+  // of a non-positive x comes out NaN and the new predict() loses it.
+  const shift = kind === 'logarithmic' ? (fit.shift || 0) : 0;
+  const txs = xs.map(x => transform.toX(x + shift)), tys = ys.map(transform.toY);
   const lineFit = fitRobustPolynomial(txs, tys, 1, errDist.best.name, nu);
   const refit = transform.fromLineFit(lineFit);
+  if (kind === 'logarithmic') {
+    refit.shift = shift;
+    if (shift) { const { a, b } = refit; refit.predict = x => a * Math.log(x + shift) + b; }
+  }
   refit.r2 = computeR2(xs, ys, refit.predict); // report R^2 on the ORIGINAL scale, same convention as the plain fit
-  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : 'Student-t IRLS';
+  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : errDist.best.name === 'Cauchy' ? 'Cauchy (Student-t, df=1) IRLS' : 'Student-t IRLS';
   return {
     fit: refit,
     switched: true,
@@ -5405,6 +5418,11 @@ function maybeRobustRefitLogLinear(fit, xs, ys, kind) {
 const ROBUST_REFIT_MULTIEXP_DELTA_BIC_THRESHOLD = 70;
 
 function fitRobustMultiLinear(X, y, distName, nu, iterations = 20) {
+  // Cauchy IS a Student-t with 1 degree of freedom. chooseErrorDistribution can
+  // pick it, but this loop only knows Laplace and Student-t -- without this a
+  // Cauchy pick left nu=null and sigma2 uninitialized, so every weight (and
+  // so every refit coefficient) came out NaN.
+  if (distName === 'Cauchy') { distName = 'Student-t'; nu = 1; }
   let fit = fitMultiLinear(X, y);
   let sigma2 = null;
   if (distName === 'Student-t') {
@@ -5447,7 +5465,7 @@ function maybeRobustRefitMultiExponential(fit, X, y) {
   const coeffs = lineFit.coeffs;
   const refit = { type: 'multi-exponential', a, coeffs, predict: xRow => a * Math.exp(xRow.reduce((s, v, j) => s + v * coeffs[j], 0)) };
   refit.r2 = computeR2Multi(X, y, refit.predict);
-  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : 'Student-t IRLS';
+  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : errDist.best.name === 'Cauchy' ? 'Cauchy (Student-t, df=1) IRLS' : 'Student-t IRLS';
   return {
     fit: refit,
     switched: true,
@@ -5466,6 +5484,11 @@ function maybeRobustRefitMultiExponential(fit, X, y) {
 const ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD = 70;
 
 function fitRobustProportional(xs, ys, distName, nu, iterations = 20) {
+  // Cauchy IS a Student-t with 1 degree of freedom. chooseErrorDistribution can
+  // pick it, but this loop only knows Laplace and Student-t -- without this a
+  // Cauchy pick left nu=null and sigma2 uninitialized, so every weight (and
+  // so every refit coefficient) came out NaN.
+  if (distName === 'Cauchy') { distName = 'Student-t'; nu = 1; }
   let fit = fitProportional(xs, ys);
   let sigma2 = null;
   if (distName === 'Student-t') {
@@ -5504,7 +5527,7 @@ function maybeRobustRefitProportional(fit, xs, ys) {
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
   const refit = fitRobustProportional(xs, ys, errDist.best.name, nu);
-  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : 'Student-t IRLS';
+  const method = errDist.best.name === 'Laplace' ? 'L1 (least-absolute-deviations) IRLS' : errDist.best.name === 'Cauchy' ? 'Cauchy (Student-t, df=1) IRLS' : 'Student-t IRLS';
   return {
     fit: refit,
     switched: true,
