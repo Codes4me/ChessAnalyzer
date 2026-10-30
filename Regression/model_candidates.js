@@ -363,7 +363,7 @@ function stddev(nums) {
   return Math.sqrt(nums.reduce((s, v) => s + (v - m) ** 2, 0) / nums.length);
 }
 
-function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, tolerance, toleranceConstant = 3, maxTolerance = 0.48, gateMultiplier = 1, zCheckThreshold = 10, residualFloorFrac = 0.05, derivativeThreshold = 5, derivativeNoiseK = 1, derivativeNoiseFloor = 0.05, complexityOf = (candidate) => candidate.params, candidatePool = CANDIDATES } = {}) {
+function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, tolerance, toleranceConstant = 3, maxTolerance = 0.48, gateMultiplier = 1, zCheckThreshold = 10, residualFloorFrac = 0.05, derivativeThreshold = 7, derivativeNoiseK = 1, derivativeNoiseFloor = 0.05, derivativeLookahead = 0.1, complexityOf = (candidate) => candidate.params, candidatePool = CANDIDATES } = {}) {
   // A gate excluding AR(1)/ARIMA whenever X's spacing looks irregular (high
   // coefficient of variation of consecutive X gaps, as a proxy for "this
   // isn't really a time/row index") was tried and REJECTED: on this corpus,
@@ -587,13 +587,24 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
       // extrapolation begins. Using the max of all three (not just one)
       // catches more real cases than any single order alone.
       const f = fit.predict;
-      const d1 = (f(boundaryX + derivStep) - f(boundaryX - derivStep)) / (2 * derivStep);
-      const d2 = (f(boundaryX + derivStep) - 2 * f(boundaryX) + f(boundaryX - derivStep)) / (derivStep * derivStep);
-      const d3 = (f(boundaryX + 2 * derivStep) - 2 * f(boundaryX + derivStep) + 2 * f(boundaryX - derivStep) - f(boundaryX - 2 * derivStep)) / (2 * derivStep * derivStep * derivStep);
-      const d1n = Number.isFinite(d1) ? Math.abs(d1) * xRange / yRange : Infinity;
-      const d2n = Number.isFinite(d2) ? Math.abs(d2) * xRange * xRange / yRange : Infinity;
-      const d3n = Number.isFinite(d3) ? Math.abs(d3) * xRange * xRange * xRange / yRange : Infinity;
-      const derivative = Math.max(d1n, d2n, d3n);
+      const steepnessAt = (bx) => {
+        const d1 = (f(bx + derivStep) - f(bx - derivStep)) / (2 * derivStep);
+        const d2 = (f(bx + derivStep) - 2 * f(bx) + f(bx - derivStep)) / (derivStep * derivStep);
+        const d3 = (f(bx + 2 * derivStep) - 2 * f(bx + derivStep) + 2 * f(bx - derivStep) - f(bx - 2 * derivStep)) / (2 * derivStep * derivStep * derivStep);
+        const d1n = Number.isFinite(d1) ? Math.abs(d1) * xRange / yRange : Infinity;
+        const d2n = Number.isFinite(d2) ? Math.abs(d2) * xRange * xRange / yRange : Infinity;
+        const d3n = Number.isFinite(d3) ? Math.abs(d3) * xRange * xRange * xRange / yRange : Infinity;
+        return Math.max(d1n, d2n, d3n);
+      };
+      // Forward-looking: the LOWER of the steepness at the boundary and
+      // `derivativeLookahead` * xRange further out. A runaway (polynomial
+      // blowup, exponential) keeps steepening, so the lower value stays
+      // high and the gate still fires; a saturating curve (S-curve, AR(1)
+      // settling) is steep at the boundary but flattening ahead, so it
+      // passes. See the comment above the gate below for the evidence.
+      const derivative = derivativeLookahead
+        ? Math.min(steepnessAt(boundaryX), steepnessAt(boundaryX + derivativeLookahead * xRange))
+        : steepnessAt(boundaryX);
 
       allResults.push({ candidate, fitR2: fit.r2, checkR2, zCheck, derivative });
     } catch (e) { /* this model type doesn't apply to this data — skip it */ }
@@ -607,6 +618,32 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   const zCheckFallbackTriggered = zCheckPassed.length === 0;
   let results = zCheckFallbackTriggered ? allResults : zCheckPassed;
 
+  // Forward-looking min + base threshold 7 (was: boundary-only, base 5).
+  // The old gate scored steepness at one point (end of CHECK) and so
+  // rejected curves that are steep there but saturating right after
+  // (S-curves, AR(1)): on synthetic data with a true S-curve at low noise
+  // it cost median held-out R² -7.2 vs -1.7 with no gate at all. Taking
+  // min(boundary, boundary + 0.1*xRange) fixes that while keeping the
+  // runaway protection (a runaway's steepness grows, so min stays high).
+  // Real corpus (70 datasets, full-variance R²): median 0.9293 -> 0.9353,
+  // trimmed average 0.9121 -> 0.9154, 4 of 70 picks changed (big wins:
+  // "Global t vs J_total" 0.737 -> 0.9995, "effective tax rate" 0.488 ->
+  // 0.870); dataset bootstrap 485 better / 514 tie / 1 worse of 1000.
+  // Alternatives tried and rejected: decay-weighted average over the last
+  // rows (no better than boundary-only; averaging back just mixes in
+  // steeper points), looking ONLY forward (146/1000 resamples worse;
+  // drops the boundary safety check), min over +0.1 and +0.25 (11/1000
+  // worse, broke "Salinity"). Offset: corpus identical for 0.075-0.2,
+  // synthetic fully good only up to ~0.1, so 0.1.
+  // Base threshold was then tuned with a closeness-to-trigger x R²-impact
+  // metric (per candidate that wins or nearly wins: how near the gate is
+  // to flipping, times the held-out R² change if it did). At <=4 the gate
+  // is clearly worse (signed regret/protection 0.18-0.97 vs ~0.1), and
+  // "effective tax rate"'s AR(1) win sat at 98% of the old threshold of 5
+  // (blocked below ~4.9). 7 is the low end of the safe plateau (6-10 give
+  // identical corpus results, zero winners within 20% of the edge, "tax
+  // rate" at 70% of threshold); >=15 stops guarding noisy data (30% noise
+  // synthetic: non-S-curve median -3.6 -> -4.4, same as no gate).
   // Apply the derivative gate on top — same fallback philosophy. Threshold
   // of 5 was swept empirically: tied the no-gate median exactly (0.8827)
   // while lifting the aggregate average from 0.0501 to 0.5704 — a strictly
