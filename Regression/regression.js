@@ -3230,41 +3230,67 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
   }
 
   function computeWLevels(yArr) { let s = yArr.slice(); for (let k = 0; k < d; k++) s = differenceOnceForARIMA(s); return s; }
-  function oneStepWForecast(wHist, eHist) {
+  // Forecast from the first `end` entries of wHist only (reads wHist[end-l]),
+  // so callers don't have to slice a prefix copy for every step.
+  function oneStepWForecastAt(wHist, end, eHist) {
     let v = c;
-    for (let l = 1; l <= p; l++) v += phis[l - 1] * wHist[wHist.length - l];
+    for (let l = 1; l <= p; l++) v += phis[l - 1] * wHist[end - l];
     for (let l = 1; l <= q; l++) v += thetas[l - 1] * (eHist.length >= l ? eHist[eHist.length - l] : 0);
     return v;
   }
-  function rebuildEHistory(wHist) {
-    if (q === 0) return [];
-    const eh = [];
-    const minHist = Math.max(p, 1);
-    for (let t = minHist; t < wHist.length; t++) { const forecast = oneStepWForecast(wHist.slice(0, t), eh); eh.push(wHist[t] - forecast); }
+  function oneStepWForecast(wHist, eHist) { return oneStepWForecastAt(wHist, wHist.length, eHist); }
+  // The one-step history lives across predict() calls and is only EXTENDED as
+  // yHistory grows: the error at position t depends only on w[0..t] and the
+  // errors before it, so appending a row never changes earlier entries. This
+  // replaces rebuilding the whole history (O(n) per call, O(n^2) over a CHECK
+  // window) with an O(1) update, producing bit-identical values.
+  const knownState = { levels: null, eh: [], nextT: Math.max(p, 1) };
+  function appendKnownY(y) {
+    if (!knownState.levels) {
+      knownState.levels = [yHistory];
+      for (let k = 0; k < d; k++) knownState.levels.push(differenceOnceForARIMA(knownState.levels[knownState.levels.length - 1]));
+      return;
+    }
+    yHistory.push(y);
+    for (let k = 1; k <= d; k++) {
+      const prev = knownState.levels[k - 1];
+      knownState.levels[k].push(prev[prev.length - 1] - prev[prev.length - 2]);
+    }
+  }
+  function extendEHistory(wHist) {
+    if (q === 0) return knownState.eh;
+    const eh = knownState.eh;
+    for (let t = knownState.nextT; t < wHist.length; t++) eh.push(wHist[t] - oneStepWForecastAt(wHist, t, eh));
+    if (wHist.length > knownState.nextT) knownState.nextT = wHist.length;
     return eh;
   }
-  function forecastW(steps) {
-    const wh = wHistoryInit.slice(), eh = eHistoryInit.slice();
-    const forecasts = [];
-    for (let s = 0; s < steps; s++) {
+  // Blind multi-step recursion from the end of training, cached and only
+  // extended as far as the furthest step anyone has asked for -- forecastW
+  // used to re-run it (and re-copy the whole history) from scratch on every
+  // call. Same arithmetic in the same order, so identical values.
+  const farState = { wh: wHistoryInit.slice(), eh: eHistoryInit.slice(), running: lastLevels.slice(), levelForecasts: [] };
+  function levelForecastsUpTo(steps) {
+    const { wh, eh, running, levelForecasts } = farState;
+    while (levelForecasts.length < steps) {
       let v = c;
       for (let l = 1; l <= p; l++) v += phis[l - 1] * wh[wh.length - l];
       for (let l = 1; l <= q; l++) v += thetas[l - 1] * (eh.length >= l ? eh[eh.length - l] : 0);
       wh.push(v); eh.push(0);
-      forecasts.push(v);
+      for (let k = d - 1; k >= 0; k--) { running[k] += v; v = running[k]; }
+      levelForecasts.push(clampForecast(v));
     }
-    return forecasts;
+    return levelForecasts;
   }
 
   const predict = (x, knownPrevY) => {
     if (typeof knownPrevY === 'number' && Number.isFinite(knownPrevY)) {
-      if (knownPrevY !== yHistory[yHistory.length - 1]) yHistory.push(knownPrevY); // skip the harness's first call, which just re-reveals the last training point already in yHistory
-      const levels = [yHistory];
-      for (let k = 0; k < d; k++) levels.push(differenceOnceForARIMA(levels[levels.length - 1]));
+      if (!knownState.levels) appendKnownY(knownPrevY);
+      if (knownPrevY !== yHistory[yHistory.length - 1]) appendKnownY(knownPrevY); // skip the harness's first call, which just re-reveals the last training point already in yHistory
+      const levels = knownState.levels;
       const wHist = levels[d];
       const minNeededHere = Math.max(p, 1) + (q > 0 ? q : 0);
       if (wHist.length <= minNeededHere) return yHistory[yHistory.length - 1];
-      const eHist = rebuildEHistory(wHist);
+      const eHist = extendEHistory(wHist);
       const wForecast = oneStepWForecast(wHist, eHist);
       let v = wForecast;
       for (let k = d - 1; k >= 0; k--) v = levels[k][levels[k].length - 1] + v;
@@ -3307,15 +3333,7 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     const rawSteps = (x - lastX) / avgStep;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
     const stepsHi = stepsLo + 1;
-    const wForecasts = forecastW(stepsHi);
-    let levelForecasts = wForecasts;
-    for (let k = d - 1; k >= 0; k--) {
-      let running = lastLevels[k];
-      const next = [];
-      for (const v of levelForecasts) { running += v; next.push(running); }
-      levelForecasts = next;
-    }
-    levelForecasts = levelForecasts.map(clampForecast);
+    const levelForecasts = levelForecastsUpTo(stepsHi);
     const yLo = stepsLo === 0 ? ys[n - 1] : levelForecasts[stepsLo - 1];
     const yHi = levelForecasts[stepsHi - 1];
     const frac = rawSteps - stepsLo;
