@@ -1395,9 +1395,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
     // at every n by construction, so the threshold below needs no size
     // adjustment at all — verified flat across n=10 to n=1300 against
     // synthetic null data.
-    const swCrossLine = `\n      density-crossover: ${Regression.shapiroWilkLooksNonNull(sw.pValue) ? 'looks NON-NULL' : 'looks null'} (p=${sw.pValue.toFixed(4)} vs. threshold ${Regression.SW_P_STAR.toFixed(4)})`;
-    const wtCrossLine = wt ? `\n      density-crossover: ${Regression.whiteLooksNonNull(wt.pValue) ? 'looks NON-NULL' : 'looks null'} (p=${wt.pValue.toFixed(4)} vs. threshold ${Regression.WHITE_P_STAR.toFixed(4)})` : '';
-    const dwCrossLine = `\n      density-crossover: ${Regression.durbinWatsonLooksNonNull(dw.pValue) ? 'looks NON-NULL' : 'looks null'} (p=${dw.pValue.toFixed(4)} vs. threshold ${Regression.DW_P_STAR.toFixed(4)})`;
+    const swCrossLine = `\n      density-crossover: ${Regression.shapiroWilkLooksNonNull(sw.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.SW_P_STAR.toFixed(4)})`;
+    const wtCrossLine = wt ? `\n      density-crossover: ${Regression.whiteLooksNonNull(wt.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.WHITE_P_STAR.toFixed(4)})` : '';
+    const dwCrossLine = `\n      density-crossover: ${Regression.durbinWatsonLooksNonNull(dw.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.DW_P_STAR.toFixed(4)})`;
     const wtLine = wt ? `\n    White's test (H0: constant error variance):      LM=${wt.LM.toFixed(4)}  p=${wt.pValue.toFixed(4)}${wtFlag}${wtCrossLine}` : '';
     const dwNote = dw.pValue < 0.1
       ? `\n      Note: a low Durbin-Watson p-value has two different possible causes, and this test\n` +
