@@ -549,10 +549,20 @@ function fitPolynomial(xs, ys, degree, weights = null) {
   return { degree, coeffs, r2, predict, ci };
 }
 
+// Number formatting for equations/parameters. Ordinary values keep the old
+// 4-decimal look; a value that would round to 0.0000 (e.g. a slope of 3.7e-5
+// when X is in the millions) is shown with 4 significant digits in scientific
+// notation instead, so a tiny-but-real coefficient isn't printed as zero.
+function fmtCoef(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return String(v);
+  if (v === 0 || Math.abs(v) >= 1e-3) return v.toFixed(4);
+  return v.toPrecision(4);
+}
+
 function formatEquation(coeffs) {
   return coeffs
     .map((c, p) => {
-      const rounded = c.toFixed(4);
+      const rounded = fmtCoef(c);
       if (p === 0) return rounded;
       if (p === 1) return `${rounded}*x`;
       return `${rounded}*x^${p}`;
@@ -599,7 +609,7 @@ function fitProportional(xs, ys, weights = null) {
 }
 
 function formatProportionalEquation({ a }) {
-  return `${a.toFixed(4)}*x`;
+  return `${fmtCoef(a)}*x`;
 }
 
 // Fits y = a / (1 + e^(-(b*x + c))) — an S-shaped logistic growth curve.
@@ -665,7 +675,7 @@ function fitLogisticCurve(xs, ys, { iters = 4000, lr = 0.3 } = {}) {
 
 function formatLogisticEquation({ a, b, c }) {
   const sign = c >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} / (1 + e^(-(${b.toFixed(4)}*x ${sign} ${Math.abs(c).toFixed(4)})))`;
+  return `${fmtCoef(a)} / (1 + e^(-(${fmtCoef(b)}*x ${sign} ${fmtCoef(Math.abs(c))})))`;
 }
 
 // Average log-loss (binary cross-entropy) of a predict(x) function against
@@ -898,7 +908,7 @@ function fitLogisticOffset(xs, ys, { iters = 4000, lr = 0.1, beta1 = 0.9, beta2 
 function formatLogisticOffsetEquation({ a, b, c, d }) {
   const cSign = c >= 0 ? '+' : '-';
   const dSign = d >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} / (1 + e^(-(${b.toFixed(4)}*x ${cSign} ${Math.abs(c).toFixed(4)}))) ${dSign} ${Math.abs(d).toFixed(4)}`;
+  return `${fmtCoef(a)} / (1 + e^(-(${fmtCoef(b)}*x ${cSign} ${fmtCoef(Math.abs(c))}))) ${dSign} ${fmtCoef(Math.abs(d))}`;
 }
 
 // Splits the data into two groups by Y value — points equal to
@@ -962,7 +972,7 @@ function fitPiecewiseConstantLinear(xs, ys, { constantValue = null } = {}) {
 
 function formatPiecewiseEquation(fit) {
   return `${fit.constantValue}  (for x outside [${fit.activeMin}, ${fit.activeMax}])\n` +
-         `  ${fit.slope.toFixed(4)}*x + ${fit.intercept.toFixed(4)}  (for x in [${fit.activeMin}, ${fit.activeMax}])`;
+         `  ${fmtCoef(fit.slope)}*x + ${fmtCoef(fit.intercept)}  (for x in [${fit.activeMin}, ${fit.activeMax}])`;
 }
 
 // Restricted ("natural") cubic spline regression: y = b0 + b1*x + sum_j
@@ -1494,8 +1504,8 @@ function fitMultiExponential(X, y, weights = null) {
 }
 
 function formatMultiLinearEquation({ intercept, coeffs }, varNames) {
-  const terms = coeffs.map((c, j) => `${c.toFixed(4)}*${varNames[j]}`);
-  return `${intercept.toFixed(4)} + ${terms.join(' + ')}`;
+  const terms = coeffs.map((c, j) => `${fmtCoef(c)}*${varNames[j]}`);
+  return `${fmtCoef(intercept)} + ${terms.join(' + ')}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1695,8 +1705,8 @@ function fitRegularizedPolynomial(xs, ys, { maxDegree = 5, weights = null } = {}
 }
 
 function formatMultiExponentialEquation({ a, coeffs }, varNames) {
-  const terms = coeffs.map((c, j) => `${c.toFixed(4)}*${varNames[j]}`);
-  return `${a.toFixed(4)} * e^(${terms.join(' + ')})`;
+  const terms = coeffs.map((c, j) => `${fmtCoef(c)}*${varNames[j]}`);
+  return `${fmtCoef(a)} * e^(${terms.join(' + ')})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1847,7 +1857,7 @@ function fitLogarithmic(xs, ys, weights = null) {
 }
 
 function formatExponentialEquation({ a, b }) {
-  return `${a.toFixed(4)} * e^(${b.toFixed(4)}*x)`;
+  return `${fmtCoef(a)} * e^(${fmtCoef(b)}*x)`;
 }
 
 // Fits y = a*e^(b*u) + c via Adam (adaptive per-parameter step sizes), for
@@ -1944,10 +1954,10 @@ function fitExponentialOffset(xs, ys, opts) {
 
 function formatExponentialOffsetEquation({ a, b, c }) {
   const sign = c >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} * e^(${b.toFixed(4)}*x) ${sign} ${Math.abs(c).toFixed(4)}`;
+  return `${fmtCoef(a)} * e^(${fmtCoef(b)}*x) ${sign} ${fmtCoef(Math.abs(c))}`;
 }
 function formatPowerEquation({ a, b }) {
-  return `${a.toFixed(4)} * x^${b.toFixed(4)}`;
+  return `${fmtCoef(a)} * x^${fmtCoef(b)}`;
 }
 
 // Fits y = a*x^b + c — the plain power fit, but able to level off at any
@@ -1966,13 +1976,13 @@ function fitPowerOffset(xs, ys, opts) {
 
 function formatPowerOffsetEquation({ a, b, c }) {
   const sign = c >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} * x^${b.toFixed(4)} ${sign} ${Math.abs(c).toFixed(4)}`;
+  return `${fmtCoef(a)} * x^${fmtCoef(b)} ${sign} ${fmtCoef(Math.abs(c))}`;
 }
 function formatLogarithmicEquation({ a, b, shift }) {
   const sign = b >= 0 ? '+' : '-';
-  const xTerm = shift ? `(x + ${shift.toFixed(4)})` : '(x)';
-  const shiftNote = shift ? `  (X auto-shifted by +${shift.toFixed(4)} so every value is > 0 before taking ln)` : '';
-  return `${a.toFixed(4)} * ln${xTerm} ${sign} ${Math.abs(b).toFixed(4)}${shiftNote}`;
+  const xTerm = shift ? `(x + ${fmtCoef(shift)})` : '(x)';
+  const shiftNote = shift ? `  (X auto-shifted by +${fmtCoef(shift)} so every value is > 0 before taking ln)` : '';
+  return `${fmtCoef(a)} * ln${xTerm} ${sign} ${fmtCoef(Math.abs(b))}${shiftNote}`;
 }
 
 // Fits y = a/x + b — approaches a flat asymptote (b) as x grows, unlike the
@@ -1989,7 +1999,7 @@ function fitReciprocal(xs, ys) {
 
 function formatReciprocalEquation({ a, b }) {
   const sign = b >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} / x ${sign} ${Math.abs(b).toFixed(4)}`;
+  return `${fmtCoef(a)} / x ${sign} ${fmtCoef(Math.abs(b))}`;
 }
 
 // Fits y = a*sin(b*x + c) + d — a repeating wave: a = height above/below the
@@ -2058,7 +2068,7 @@ function fitSinusoidal(xs, ys, { iters = 5000, lr = 0.05 } = {}) {
 function formatSinusoidalEquation({ a, b, c, d }) {
   const cSign = c >= 0 ? '+' : '-';
   const dSign = d >= 0 ? '+' : '-';
-  return `${a.toFixed(4)} * sin(${b.toFixed(4)}*x ${cSign} ${Math.abs(c).toFixed(4)}) ${dSign} ${Math.abs(d).toFixed(4)}`;
+  return `${fmtCoef(a)} * sin(${fmtCoef(b)}*x ${cSign} ${fmtCoef(Math.abs(c))}) ${dSign} ${fmtCoef(Math.abs(d))}`;
 }
 
 // The three fits below are all still straight lines (y = slope*x + intercept)
@@ -2471,7 +2481,7 @@ function fitHampel(xs, ys, { iterations = 30, a = 1.7, b = 3.4, c = 8.5 } = {}) 
 
 function formatLinearEquation({ slope, intercept }) {
   const sign = intercept >= 0 ? '+' : '-';
-  return `${slope.toFixed(4)}*x ${sign} ${Math.abs(intercept).toFixed(4)}`;
+  return `${fmtCoef(slope)}*x ${sign} ${fmtCoef(Math.abs(intercept))}`;
 }
 
 // Least Median of Squares: like RANSAC, tries many random 2-point candidate
@@ -2687,12 +2697,12 @@ function fitPersistenceDrift(xs, ys) {
 }
 
 function formatPersistenceEquation(fit) {
-  return `y = ${fit.lastY.toFixed(4)}  (last training value, held constant)`;
+  return `y = ${fmtCoef(fit.lastY)}  (last training value, held constant)`;
 }
 
 function formatPersistenceDriftEquation(fit) {
   const sign = fit.slope >= 0 ? '+' : '-';
-  return `y = ${fit.lastY.toFixed(4)} ${sign} ${Math.abs(fit.slope).toFixed(4)}*(x - ${fit.lastX.toFixed(4)})  (training trend continued linearly)`;
+  return `y = ${fmtCoef(fit.lastY)} ${sign} ${fmtCoef(Math.abs(fit.slope))}*(x - ${fmtCoef(fit.lastX)})  (training trend continued linearly)`;
 }
 
 // AR(1): y_t = c + phi*y_(t-1) + noise — the simplest model that actually
@@ -2868,7 +2878,7 @@ function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
 
 function formatAR1Equation(fit) {
   const sign = fit.c >= 0 ? '+' : '-';
-  return `y_next = ${fit.phi.toFixed(4)}*y_previous ${sign} ${Math.abs(fit.c).toFixed(4)}  (one step per row, stepping forward from the last training row)`;
+  return `y_next = ${fmtCoef(fit.phi)}*y_previous ${sign} ${fmtCoef(Math.abs(fit.c))}  (one step per row, stepping forward from the last training row)`;
 }
 
 // AR(2): y_t = c + phi1*y_(t-1) + phi2*y_(t-2) + noise — one more lag than
@@ -2956,7 +2966,7 @@ function formatAR2Equation(fit) {
   const sign1 = fit.phi1 >= 0 ? '+' : '-';
   const sign2 = fit.phi2 >= 0 ? '+' : '-';
   const signC = fit.c >= 0 ? '+' : '-';
-  return `y_next = ${sign1 === '+' ? '' : '-'}${Math.abs(fit.phi1).toFixed(4)}*y_previous ${sign2} ${Math.abs(fit.phi2).toFixed(4)}*y_two_back ${signC} ${Math.abs(fit.c).toFixed(4)}  (one step per row, stepping forward from the last two training rows)`;
+  return `y_next = ${sign1 === '+' ? '' : '-'}${fmtCoef(Math.abs(fit.phi1))}*y_previous ${sign2} ${fmtCoef(Math.abs(fit.phi2))}*y_two_back ${signC} ${fmtCoef(Math.abs(fit.c))}  (one step per row, stepping forward from the last two training rows)`;
 }
 
 // ARMA(1,1): y_t = c + phi*y_(t-1) + theta*e_(t-1) + e_t. Adds a
@@ -3073,7 +3083,7 @@ function formatARMA11Equation(fit) {
   const signPhi = fit.phi >= 0 ? '+' : '-';
   const signTheta = fit.theta >= 0 ? '+' : '-';
   const signC = fit.c >= 0 ? '+' : '-';
-  return `y_next = ${signPhi === '+' ? '' : '-'}${Math.abs(fit.phi).toFixed(4)}*y_previous ${signTheta} ${Math.abs(fit.theta).toFixed(4)}*e_previous ${signC} ${Math.abs(fit.c).toFixed(4)}  (one step per row; e_previous decays to 0 beyond the first forecast step)`;
+  return `y_next = ${signPhi === '+' ? '' : '-'}${fmtCoef(Math.abs(fit.phi))}*y_previous ${signTheta} ${fmtCoef(Math.abs(fit.theta))}*e_previous ${signC} ${fmtCoef(Math.abs(fit.c))}  (one step per row; e_previous decays to 0 beyond the first forecast step)`;
 }
 
 // ARIMA(p,d,q): generalizes AR(1)/AR(2)/ARMA(1,1) above with the one piece
@@ -3344,9 +3354,9 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
 }
 
 function formatARIMAEquation(fit) {
-  const lagTerms = fit.phis.map((phi, i) => `${phi >= 0 ? '+' : '-'} ${Math.abs(phi).toFixed(4)}*w_(t-${i + 1})`).join(' ');
-  const maTerms = fit.thetas.map((th, i) => `${th >= 0 ? '+' : '-'} ${Math.abs(th).toFixed(4)}*e_(t-${i + 1})`).join(' ');
-  return `w_t = ${fit.c.toFixed(4)} ${lagTerms} ${maTerms}  (w = y differenced ${fit.d} time${fit.d === 1 ? '' : 's'}; forecasts are integrated back up to y)`;
+  const lagTerms = fit.phis.map((phi, i) => `${phi >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(phi))}*w_(t-${i + 1})`).join(' ');
+  const maTerms = fit.thetas.map((th, i) => `${th >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(th))}*e_(t-${i + 1})`).join(' ');
+  return `w_t = ${fmtCoef(fit.c)} ${lagTerms} ${maTerms}  (w = y differenced ${fit.d} time${fit.d === 1 ? '' : 's'}; forecasts are integrated back up to y)`;
 }
 
 // Auto-selects (p,d,q) from a small, deliberately conservative grid via an
@@ -3647,15 +3657,15 @@ function formatSARIMAEquation(fit) {
   const regLagCount = fit.p, seasLagCount = fit.P;
   const arTerms = fit.phis.map((phi, i) => {
     const lag = i < regLagCount ? i + 1 : (i - regLagCount + 1) * fit.s;
-    return `${phi >= 0 ? '+' : '-'} ${Math.abs(phi).toFixed(4)}*w_(t-${lag})`;
+    return `${phi >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(phi))}*w_(t-${lag})`;
   }).join(' ');
   const regMaCount = fit.q;
   const maTerms = fit.thetas.map((th, i) => {
     const lag = i < regMaCount ? i + 1 : (i - regMaCount + 1) * fit.s;
-    return `${th >= 0 ? '+' : '-'} ${Math.abs(th).toFixed(4)}*e_(t-${lag})`;
+    return `${th >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(th))}*e_(t-${lag})`;
   }).join(' ');
-  const exogNote = fit.beta ? `, plus exogenous terms ${fit.beta.map((b, i) => `${b >= 0 ? '+' : '-'} ${Math.abs(b).toFixed(4)}*x${i + 1}`).join(' ')}` : '';
-  return `w_t = ${fit.c.toFixed(4)} ${arTerms} ${maTerms}  (w = y seasonally differenced ${fit.D} time(s) at lag ${fit.s}, then differenced ${fit.d} more time(s)${exogNote})`;
+  const exogNote = fit.beta ? `, plus exogenous terms ${fit.beta.map((b, i) => `${b >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(b))}*x${i + 1}`).join(' ')}` : '';
+  return `w_t = ${fmtCoef(fit.c)} ${arTerms} ${maTerms}  (w = y seasonally differenced ${fit.D} time(s) at lag ${fit.s}, then differenced ${fit.d} more time(s)${exogNote})`;
 }
 
 // Auto-selects the seasonal period and a small (p,d,q)(P,D,Q) grid via the
@@ -3820,7 +3830,7 @@ function meanOfArr(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
 function formatProphetEquation(fit) {
   const cpTerms = fit.changepoints.map((cp, i) => `${fit.cpDeltas[i] >= 0 ? '+' : '-'} ${Math.abs(fit.cpDeltas[i]).toFixed(4)}*max(0, x-${cp.toFixed(2)})`).join(' ');
   const seasonTerms = fit.period ? ' + seasonal terms at period ' + fit.period.toFixed(2) : ' (no seasonal component detected)';
-  return `${fit.intercept.toFixed(4)} + ${fit.slope.toFixed(4)}*x ${cpTerms}${seasonTerms}`;
+  return `${fmtCoef(fit.intercept)} + ${fmtCoef(fit.slope)}*x ${cpTerms}${seasonTerms}`;
 }
 
 // Auto-picks the number of changepoints and the seasonal period/order via
@@ -5682,7 +5692,381 @@ function knnPredictionInterval(xs, ys, predict, queryX, { K = 12, rate = 3.5, co
   };
 }
 
+// ---------------------------------------------------------------------------
+// User-supplied bounds on the fitted curve: y >= lower(x) and y <= upper(x),
+// each a STRAIGHT LINE in x (m*x + b), optionally only inside an X range
+// (e.g. "only where x >= 0").
+//
+// How it works (model-agnostic, so it covers every single-X model):
+//   1. Fit the model normally.
+//   2. Look for places (the training x's plus a grid across the constraint
+//      domain, extended past the data so extrapolation is covered) where the
+//      fitted curve breaks a bound.
+//   3. Re-fit with "anchor" points added at the violated places, sitting ON
+//      the bound, repeated more times each round (4^k copies, capped at ~100x the
+//      data size) so the pull gets stronger (an exterior-penalty /
+//      active-set loop, up to 7 rounds; an anchor is dropped once the
+//      curve is safely inside its bound).
+//      The curve's own parameters change, so the equation shown is the one
+//      that actually respects the bounds, not a clamped copy of it.
+//   4. A final clamp of predict() guarantees the bounds even if the loop
+//      only got close (anchors are a penalty, not a hard constraint).
+// Time-series models (persistence, AR, ARMA, ARIMA, SARIMA, Prophet-style)
+// depend on row order and can't take extra anchor points, so for those the
+// TARGETS at the training rows are pushed inside the bounds and the model is
+// re-fit on them; there is no extrapolation grid, only the final clamp.
+// R² is recomputed on the original data; exact (analytic) parameter CIs are
+// dropped after a re-fit because they were computed with the anchors in.
+// ---------------------------------------------------------------------------
+
+// Tiny expression parser (no eval): numbers, x, pi, e, + - * / ^, parentheses,
+// unary minus, and sqrt/ln/log/exp/abs/min/max/pow. Returns (x) => number.
+function parseBoundExpression(text) {
+  const src = String(text).trim();
+  if (!src) throw new Error('empty expression');
+  const tokens = [];
+  const re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_]\w*)|(.))/y;
+  let m;
+  re.lastIndex = 0;
+  while (re.lastIndex < src.length && (m = re.exec(src)) !== null) {
+    if (m[1] !== undefined) tokens.push({ t: 'num', v: parseFloat(m[1]) });
+    else if (m[2] !== undefined) tokens.push({ t: 'id', v: m[2].toLowerCase() });
+    else tokens.push({ t: 'op', v: m[3] });
+  }
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const take = () => tokens[pos++];
+  const FUNCS = {
+    sqrt: Math.sqrt, ln: Math.log, log: Math.log, exp: Math.exp, abs: Math.abs,
+    min: Math.min, max: Math.max, pow: Math.pow,
+  };
+  function parseExpr() {
+    let left = parseTerm();
+    while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+      const op = take().v; const right = parseTerm(); const l = left;
+      left = op === '+' ? (x) => l(x) + right(x) : (x) => l(x) - right(x);
+    }
+    return left;
+  }
+  function parseTerm() {
+    let left = parseUnary();
+    while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) {
+      const op = take().v; const right = parseUnary(); const l = left;
+      left = op === '*' ? (x) => l(x) * right(x) : (x) => l(x) / right(x);
+    }
+    return left;
+  }
+  function parseUnary() {
+    if (peek() && peek().t === 'op' && (peek().v === '-' || peek().v === '+')) {
+      const op = take().v; const inner = parseUnary();
+      return op === '-' ? (x) => -inner(x) : inner;
+    }
+    return parsePower();
+  }
+  function parsePower() {
+    const base = parseAtom();
+    if (peek() && peek().t === 'op' && peek().v === '^') {
+      take();
+      const exponent = parseUnary(); // right-associative
+      return (x) => Math.pow(base(x), exponent(x));
+    }
+    return base;
+  }
+  function parseAtom() {
+    const tok = take();
+    if (!tok) throw new Error('expression ended unexpectedly');
+    if (tok.t === 'num') return () => tok.v;
+    if (tok.t === 'op' && tok.v === '(') {
+      const inner = parseExpr();
+      const close = take();
+      if (!close || close.v !== ')') throw new Error('missing closing )');
+      return inner;
+    }
+    if (tok.t === 'id') {
+      if (tok.v === 'x') return (x) => x;
+      if (tok.v === 'pi') return () => Math.PI;
+      if (tok.v === 'e') return () => Math.E;
+      if (FUNCS[tok.v]) {
+        const open = take();
+        if (!open || open.v !== '(') throw new Error(`${tok.v} needs parentheses, like ${tok.v}(x)`);
+        const args = [parseExpr()];
+        while (peek() && peek().v === ',') { take(); args.push(parseExpr()); }
+        const close = take();
+        if (!close || close.v !== ')') throw new Error('missing closing )');
+        const fn = FUNCS[tok.v];
+        return (x) => fn(...args.map(a => a(x)));
+      }
+      throw new Error(`unknown name "${tok.v}" (use x, pi, e, sqrt, ln, exp, abs, min, max, pow)`);
+    }
+    throw new Error(`unexpected "${tok.v}"`);
+  }
+  const fn = parseExpr();
+  if (pos < tokens.length) throw new Error(`unexpected "${tokens[pos].v}"`);
+  return fn;
+}
+
+// Turns text like "2*x+1" into {m, b} and rejects anything that isn't a
+// straight line in x (checked by sampling, so "x" and "(x+4)/2" both pass,
+// "x^2" and "sqrt(x)" don't).
+function parseLinearBound(text) {
+  const fn = parseBoundExpression(text);
+  const f0 = fn(0), f1 = fn(1), f2 = fn(2), fn3 = fn(-3.7), f9 = fn(9.3);
+  const all = [f0, f1, f2, fn3, f9];
+  if (!all.every(Number.isFinite)) throw new Error('must be a straight line in x, like 2*x+1 (this one is undefined for some x)');
+  const m = f1 - f0, b = f0;
+  const tol = 1e-9 * (1 + Math.abs(m) + Math.abs(b));
+  if (Math.abs(f2 - (m * 2 + b)) > tol || Math.abs(fn3 - (m * -3.7 + b)) > tol || Math.abs(f9 - (m * 9.3 + b)) > tol) {
+    throw new Error('must be a straight line in x, like 2*x+1 (curves such as x^2 or sqrt(x) are not allowed)');
+  }
+  return { m, b };
+}
+
+// spec: { lower, upper, xMin, xMax } — lower/upper are linear-in-x formulas
+// (string/number) or blank; xMin/xMax numbers or blank.
+// Returns null when no bound is set. Throws a readable Error on bad input.
+function makeBoundsSpec({ lower = '', upper = '', xMin = '', xMax = '' } = {}) {
+  const blank = (v) => v === null || v === undefined || String(v).trim() === '';
+  if (blank(lower) && blank(upper)) return null;
+  const parseX = (v, label) => {
+    if (blank(v)) return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new Error(`${label} must be a number`);
+    return n;
+  };
+  const spec = { lowerText: blank(lower) ? null : String(lower).trim(), upperText: blank(upper) ? null : String(upper).trim() };
+  const side = (text, label) => {
+    if (text === null) return null;
+    try { return parseLinearBound(text); } catch (e) { throw new Error(`${label} bound "${text}": ${e.message}`); }
+  };
+  const lo = side(spec.lowerText, 'Lower'), hi = side(spec.upperText, 'Upper');
+  spec.lowerM = lo ? lo.m : null; spec.lowerB = lo ? lo.b : null;
+  spec.upperM = hi ? hi.m : null; spec.upperB = hi ? hi.b : null;
+  spec.lowerFn = lo ? (x) => lo.m * x + lo.b : null;
+  spec.upperFn = hi ? (x) => hi.m * x + hi.b : null;
+  spec.xMin = parseX(xMin, 'The "only where X ≥" value');
+  spec.xMax = parseX(xMax, 'The "only where X ≤" value');
+  if (spec.xMin !== null && spec.xMax !== null && spec.xMin > spec.xMax) throw new Error('"only where X ≥" is larger than "and X ≤", so the bounds would never apply');
+  return spec;
+}
+
+function boundsInDomain(spec, x) {
+  return !((spec.xMin !== null && x < spec.xMin) || (spec.xMax !== null && x > spec.xMax));
+}
+
+function clampToBounds(spec, x, value) {
+  if (!spec || !Number.isFinite(value) || !boundsInDomain(spec, x)) return value;
+  let v = value;
+  if (spec.lowerFn) { const lo = spec.lowerFn(x); if (Number.isFinite(lo) && v < lo) v = lo; }
+  if (spec.upperFn) { const hi = spec.upperFn(x); if (Number.isFinite(hi) && v > hi) v = hi; }
+  return v;
+}
+
+// Wraps a fit object so its predict() respects the bounds (the final-clamp
+// safety net). xs/ys are the data the fit was trained on, used only to
+// recompute r2 when clamping actually bites on a training point.
+function applyBoundsToFit(fit, xs, ys, spec) {
+  if (!spec || !fit || typeof fit.predict !== 'function') return fit;
+  const rawPredict = fit.predict;
+  const predict = function (x, ...rest) { return clampToBounds(spec, x, rawPredict.call(this, x, ...rest)); };
+  Object.assign(predict, rawPredict);
+  const out = { ...fit, predict, unclampedPredict: rawPredict, boundsApplied: true };
+  if (Array.isArray(xs) && Array.isArray(ys) && xs.length === ys.length && xs.length > 0) {
+    let changed = false;
+    for (const x of xs) {
+      let raw;
+      try { raw = rawPredict(x); } catch (e) { changed = false; break; }
+      if (Number.isFinite(raw) && clampToBounds(spec, x, raw) !== raw) { changed = true; break; }
+    }
+    if (changed) {
+      try {
+        const r2 = computeR2(xs, ys, predict);
+        if (Number.isFinite(r2)) { out.rawR2 = fit.r2; out.r2 = r2; out.boundsChangedFit = true; }
+      } catch (e) { /* keep original r2 */ }
+    }
+  }
+  return out;
+}
+
+// Points where the constraint is checked: every training x inside the
+// domain, plus a 41-point grid over the domain, extended up to one data-range
+// past each end of the data (so e.g. "y >= 0 for x >= 0" is also enforced
+// between x=0 and the first data point, and a little way past the last).
+function boundsCheckPoints(spec, xs) {
+  let dMin = Infinity, dMax = -Infinity;
+  for (const x of xs) { if (x < dMin) dMin = x; if (x > dMax) dMax = x; }
+  const range = (dMax - dMin) || 1;
+  const lo = Math.max(spec.xMin !== null ? spec.xMin : -Infinity, dMin - range);
+  const hi = Math.min(spec.xMax !== null ? spec.xMax : Infinity, dMax + range);
+  const pts = new Set();
+  for (const x of xs) if (boundsInDomain(spec, x)) pts.add(x);
+  if (hi >= lo) for (let i = 0; i <= 40; i++) pts.add(lo + (hi - lo) * i / 40);
+  return [...pts].sort((a, b) => a - b);
+}
+
+function assertBoundsFeasible(spec, pts) {
+  if (!spec.lowerFn || !spec.upperFn) return;
+  for (const x of pts) {
+    if (spec.lowerFn(x) > spec.upperFn(x) + 1e-12) {
+      throw new Error(`The lower bound is above the upper bound at x=${Number(x.toPrecision(6))}, so no curve can satisfy both.`);
+    }
+  }
+}
+
+// Model-agnostic constrained fit; see the header comment above.
+// fitFn(xs, ys, ...rest) must return an object with predict(). `sequential`
+// = the model depends on row order (time-series family).
+const process_debug = (typeof process !== "undefined" && process.env && process.env.BOUNDS_DEBUG === "1");
+function constrainedFit(fitFn, args, spec, { sequential = false } = {}) {
+  const base = fitFn(...args);
+  if (!spec || !base || typeof base.predict !== 'function') return base;
+  const xs = args[0], ys = args[1], n = xs.length;
+  const pts = boundsCheckPoints(spec, xs);
+  assertBoundsFeasible(spec, pts);
+  let yLo = Infinity, yHi = -Infinity;
+  for (const y of ys) { if (y < yLo) yLo = y; if (y > yHi) yHi = y; }
+  const tol = 1e-3 * ((yHi - yLo) || 1);
+  const bounds = (x) => [spec.lowerFn ? spec.lowerFn(x) : -Infinity, spec.upperFn ? spec.upperFn(x) : Infinity];
+  // violated check points of a fit: [{x, target}] with target = the bound broken
+  const violations = (fit, at) => {
+    const out = []; let worst = 0;
+    for (const x of at) {
+      let p; try { p = fit.predict(x); } catch (e) { continue; }
+      if (!Number.isFinite(p)) continue;
+      const [lo, hi] = bounds(x);
+      if (p < lo - tol) { out.push({ x, target: lo }); worst = Math.max(worst, lo - p); }
+      else if (p > hi + tol) { out.push({ x, target: hi }); worst = Math.max(worst, p - hi); }
+    }
+    return { list: out, worst };
+  };
+
+  let cur = base, refit = false;
+  if (violations(cur, sequential ? xs.filter(x => boundsInDomain(spec, x)) : pts).list.length) {
+    if (sequential) {
+      // push the training TARGETS inside the bounds, re-fit on them
+      const z = ys.slice();
+      for (let i = 0; i < n; i++) z[i] = clampToBounds(spec, xs[i], z[i]);
+      for (let k = 0; k < 4; k++) {
+        let next;
+        try { next = fitFn(xs, z, ...args.slice(2)); } catch (e) { break; }
+        cur = next; refit = true;
+        let any = false;
+        for (let i = 0; i < n; i++) {
+          let p; try { p = next.predict(xs[i]); } catch (e) { continue; }
+          if (!Number.isFinite(p) || !boundsInDomain(spec, xs[i])) continue;
+          const c = clampToBounds(spec, xs[i], p);
+          if (Math.abs(c - p) > tol) { z[i] = z[i] + (c - p); any = true; }
+        }
+        if (!any) break;
+      }
+    } else {
+      const sortedInput = xs.every((x, i) => i === 0 || xs[i - 1] <= x);
+      const anchors = new Map(); // x -> target (union of everything violated so far)
+      // One fit on the data plus `copies` repeats of every anchor. Extra args
+      // (degree, weights array, {weights} opts, ...) are carried along;
+      // weight arrays are padded with their mean for the anchor rows.
+      const fitWithAnchors = (copies) => {
+        const total = anchors.size * copies;
+        let augX = xs.slice(), augY = ys.slice();
+        const padMean = (w) => w.reduce((t, v) => t + v, 0) / n;
+        let extra = args.slice(2).map(a => {
+          if (Array.isArray(a) && a.length === n) return a.concat(new Array(total).fill(padMean(a)));
+          if (a && typeof a === 'object' && !Array.isArray(a) && Array.isArray(a.weights) && a.weights.length === n) {
+            return { ...a, weights: a.weights.concat(new Array(total).fill(padMean(a.weights))) };
+          }
+          return a;
+        });
+        for (const [x, target] of anchors) for (let c = 0; c < copies; c++) { augX.push(x); augY.push(target); }
+        if (sortedInput) {
+          const order = augX.map((_, i) => i).sort((i, j) => augX[i] - augX[j] || i - j);
+          const permute = (arr) => order.map(i => arr[i]);
+          augX = permute(augX); augY = permute(augY);
+          extra = extra.map(a => {
+            if (Array.isArray(a) && a.length === augX.length) return permute(a);
+            if (a && typeof a === 'object' && !Array.isArray(a) && Array.isArray(a.weights) && a.weights.length === augX.length) return { ...a, weights: permute(a.weights) };
+            return a;
+          });
+        }
+        const next = fitFn(augX, augY, ...extra);
+        if (!next || typeof next.predict !== 'function') throw new Error('refit returned no predict()');
+        return next;
+      };
+      for (let k = 0; k < 7; k++) {
+        const v = violations(cur, pts);
+        if (!v.list.length) break;
+        // Active set: keep an old anchor only while the curve is still
+        // breaking that bound or sitting right at it (within 2% of Y's
+        // range). Once the curve has moved safely inside, the anchor is
+        // dropped, otherwise stale anchors act as extra equality
+        // constraints and squash the fit flat.
+        const slack = 0.02 * ((yHi - yLo) || 1);
+        for (const [x, target] of [...anchors]) {
+          let p; try { p = cur.predict(x); } catch (e) { p = NaN; }
+          const [lo, hi] = bounds(x);
+          const safelyInside = Number.isFinite(p) && p > lo + slack && p < hi - slack;
+          if (safelyInside) anchors.delete(x);
+        }
+        for (const { x, target } of v.list) anchors.set(x, target);
+        const copies = Math.max(1, Math.min(4 ** k, Math.ceil(100 * n / anchors.size)));
+        let next;
+        try { next = fitWithAnchors(copies); }
+        catch (e) {
+          if (process_debug) console.error('refit threw:', e.message);
+          // Some shapes can't take an anchor at x<=0 or at a target<=0 (power,
+          // exponential, ...). Drop those anchors for good and try once more.
+          const dropWhere = (test) => { let d = 0; for (const [x, target] of [...anchors]) if (test(x, target)) { anchors.delete(x); d++; } return d; };
+          next = null;
+          for (const test of [(x) => x <= 0, (x, t) => x <= 0 || t <= 0]) {
+            if (!dropWhere(test) || !anchors.size) continue;
+            try { next = fitWithAnchors(copies); break; } catch (e2) { /* try the stricter filter */ }
+          }
+          if (!next) break;
+        }
+        cur = next; refit = true;
+      }
+    }
+  }
+
+  if (refit) {
+    const { ci, ...rest } = cur; // analytic CI was computed with anchors/adjusted targets in
+    cur = rest;
+    try { const r2 = computeR2(xs, ys, cur.predict); if (Number.isFinite(r2)) cur.r2 = r2; } catch (e) { /* keep */ }
+    cur.boundsRefit = true;
+  }
+  return applyBoundsToFit(cur, xs, ys, spec);
+}
+
+const SEQUENTIAL_FIT_NAME = /^fit(Persistence|AR\d|ARMA|ARIMA|SARIMA|Prophet)/;
+
+// A view of the library in which every single-X fit function (fitXxx,
+// runRegression) hands back constrained fits, and the robust-refit gates
+// return clamped ones. Used by the page so every model type, manual or Auto,
+// gets the same treatment.
+function withBounds(lib, spec) {
+  if (!spec) return lib;
+  const isNumArray = (a) => Array.isArray(a) && a.length > 0 && typeof a[0] === 'number';
+  const view = { ...lib };
+  for (const name of Object.keys(lib)) {
+    const f = lib[name];
+    if (typeof f !== 'function') continue;
+    if (/^(fit|runRegression)/.test(name)) {
+      const sequential = SEQUENTIAL_FIT_NAME.test(name);
+      view[name] = (...args) => isNumArray(args[0]) && isNumArray(args[1]) && args[0].length === args[1].length
+        ? constrainedFit(f, args, spec, { sequential })
+        : f(...args);
+    } else if (/^maybeRobustRefit/.test(name)) {
+      view[name] = (...args) => {
+        const res = f(...args);
+        if (res && res.switched && res.fit && isNumArray(args[1])) return { ...res, fit: applyBoundsToFit(res.fit, args[1], args[2], spec) };
+        return res;
+      };
+    }
+  }
+  return view;
+}
+
 const Regression = {
+  fmtCoef,
+  parseBoundExpression, parseLinearBound, makeBoundsSpec, clampToBounds, applyBoundsToFit, constrainedFit, withBounds,
   arrayMin, arrayMax, recommendedHistogramBins, findOptimalHistogramBins,
   bootstrapParameterCI, movingBlockBootstrapParameterCI, wildBootstrapParameterCI, chooseParameterCI, formatParameterCIs,
   genericWeightedRefit, weightedReplicate,

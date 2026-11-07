@@ -363,7 +363,7 @@ function stddev(nums) {
   return Math.sqrt(nums.reduce((s, v) => s + (v - m) ** 2, 0) / nums.length);
 }
 
-function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, tolerance, toleranceConstant = 3, maxTolerance = 0.48, gateMultiplier = 1, zCheckThreshold = 10, residualFloorFrac = 0.05, derivativeThreshold = 7, derivativeNoiseK = 1, derivativeNoiseFloor = 0.05, derivativeLookahead = 0.1, complexityOf = (candidate) => candidate.params, candidatePool = CANDIDATES } = {}) {
+function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, tolerance, toleranceConstant = 3, maxTolerance = 0.48, gateMultiplier = 1, zCheckThreshold = 10, residualFloorFrac = 0.05, derivativeThreshold = 7, derivativeNoiseK = 1, derivativeNoiseFloor = 0.05, derivativeLookahead = 0.1, complexityOf = (candidate) => candidate.params, candidatePool = CANDIDATES, derivativeAtMaxX = true } = {}) {
   // A gate excluding AR(1)/ARIMA whenever X's spacing looks irregular (high
   // coefficient of variation of consecutive X gaps, as a proxy for "this
   // isn't really a time/row index") was tried and REJECTED: on this corpus,
@@ -424,7 +424,12 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   const checkPoolXs = xs.slice(0, checkEnd), checkPoolYs = ys.slice(0, checkEnd);
   const xRange = Math.max(...fitXs) - Math.min(...fitXs) || 1;
   const yRange = Math.max(...fitYs) - Math.min(...fitYs) || 1;
-  const boundaryX = checkPoolXs[checkPoolXs.length - 1];
+  // derivativeAtMaxX (default ON): measure steepness at the
+  // LARGEST x in FIT+CHECK instead of the last row's x. Identical when rows
+  // are sorted by x; differs when they aren't (the last row's x can be near
+  // the minimum, where the derivative step can even step below 0 and make
+  // power/log candidates look infinitely steep).
+  const boundaryX = derivativeAtMaxX ? Math.max(...checkPoolXs) : checkPoolXs[checkPoolXs.length - 1];
   const derivStep = xRange * 0.01 || 1e-6;
 
   // An autocorrelation-triggered tightening of the derivative gate was

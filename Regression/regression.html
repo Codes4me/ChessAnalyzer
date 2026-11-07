@@ -154,6 +154,12 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <span title="Replaces X with its rank (1, 2, 3...) before fitting, so the fit only trusts X's ORDER, not the actual numeric gaps between values. Use this when X is an ordinal scale — ranked categories (e.g. a 1-5 survey scale, place finished, tier) where the gap between rank 2 and 3 isn't necessarily the same 'size' as between 3 and 4. Disables &quot;Predict at X&quot;, since a new raw X value doesn't have a well-defined rank.">
     <label><input type="checkbox" id="ordinalXChk" style="width:auto;margin-right:4px;">X is ordinal (use rank order, ignore spacing)</label>
   </span>
+  <span id="boundsGroup" title="Keeps the fitted curve between a lower and an upper bound. Each bound must be a STRAIGHT LINE in x, for example: 0, x, 2*x+1, or 100 (curves like x^2 are rejected). Leave a box blank for no bound. 'Only where' limits the bounds to part of the X axis (for example X ≥ 0). The model's parameters are re-fit so the curve respects the bounds (checked across the data and a bit beyond it), with a final clamp as a safety net. Auto-selection compares candidates after each has been re-fit under the bounds. Single-X models only (ignored for multi-variable and Discrete). Time-series models (AR, ARIMA, etc.) are re-fit on targets pushed inside the bounds instead. With 'X is ordinal' checked, x means the rank.">
+    <label>Lower bound y ≥</label><input type="text" id="boundLower" placeholder="e.g. 0 or 2*x+1" style="width:110px">
+    <label>Upper bound y ≤</label><input type="text" id="boundUpper" placeholder="e.g. x" style="width:110px">
+    <label>only where X ≥</label><input type="text" id="boundXMin" placeholder="(any)" style="width:60px">
+    <label>and X ≤</label><input type="text" id="boundXMax" placeholder="(any)" style="width:60px">
+  </span>
   <span id="gateTestGroup" style="display:none" title="Debug: turn each Auto-selection safety gate off to see what it's actually doing on this dataset. All three checked (default) matches production behavior.">
     <label><input type="checkbox" id="useZCheckChk" checked style="width:auto;margin-right:4px;">z_check gate</label>
     <label><input type="checkbox" id="useDerivGateChk" checked style="width:auto;margin-right:4px;">Derivative gate</label>
@@ -1070,6 +1076,34 @@ document.getElementById('runBtn').addEventListener('click', () => {
   const group = groups[parseInt(document.getElementById('groupSel').value || 0, 10)];
   const titlePrefixEarly = group.title ? `[${group.title}]\n` : '';
 
+  // User-supplied bounds (lower/upper formulas in x, optionally only inside an
+  // X range). Inside this handler `Regression` is a view of the library whose
+  // single-X fit functions return bounds-respecting fits, so every manual
+  // model type gets the clamp without per-branch code; the Auto pool is
+  // wrapped the same way further down. With no bounds set it IS the library.
+  let boundsSpec = null;
+  if (document.getElementById('viewType').value === 'regression') {
+    try {
+      boundsSpec = window.Regression.makeBoundsSpec({
+        lower: document.getElementById('boundLower').value,
+        upper: document.getElementById('boundUpper').value,
+        xMin: document.getElementById('boundXMin').value,
+        xMax: document.getElementById('boundXMax').value,
+      });
+    } catch (e) {
+      document.getElementById('results').textContent = titlePrefixEarly + 'Bounds error: ' + e.message;
+      return;
+    }
+  }
+  const Regression = window.Regression.withBounds(window.Regression, boundsSpec);
+  const boundsNote = boundsSpec
+    ? `\n\n  Bounds applied: ${boundsSpec.lowerText !== null ? 'y ≥ ' + boundsSpec.lowerText : ''}` +
+      `${boundsSpec.lowerText !== null && boundsSpec.upperText !== null ? ',  ' : ''}` +
+      `${boundsSpec.upperText !== null ? 'y ≤ ' + boundsSpec.upperText : ''}` +
+      `${boundsSpec.xMin !== null || boundsSpec.xMax !== null ? '  (only where ' + [boundsSpec.xMin !== null ? 'X ≥ ' + boundsSpec.xMin : null, boundsSpec.xMax !== null ? 'X ≤ ' + boundsSpec.xMax : null].filter(Boolean).join(' and ') + ')' : ''}` +
+      `\n  (parameters were re-fit to respect the bounds, then predictions are clamped as a safety net; R² above is on the original data)`
+    : '';
+
   if (document.getElementById('viewType').value === 'boxplot') {
     const columns = group.headers.map((label, i) => {
       const values = group.columns[i].filter(Number.isFinite);
@@ -1293,7 +1327,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
               `  usually a bit SMALLER (pulled toward 0) than the unpenalized Plain Linear fit would give it, even\n` +
               `  for a variable that wasn't dropped entirely. That's the whole point of the penalty, not a bug.`;
       }
-      document.getElementById('results').textContent = out;
+      document.getElementById('results').textContent = out + (boundsSpec ? '\n\n  Note: bounds are ignored for multi-variable models.' : '');
     } catch (e) {
       document.getElementById('results').textContent = titlePrefixMulti + 'Error: ' + e.message;
     }
@@ -1473,9 +1507,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             autoNote +
             `S-curve fit by log-loss (probability model, ceiling fixed at 1)\n` +
-            `  y = 1 / (1 + e^(-(${fit.b.toFixed(4)}*x ${fit.c >= 0 ? '+' : '-'} ${Math.abs(fit.c).toFixed(4)})))\n` +
-            `  b (steepness) = ${fit.b.toFixed(4)}\n` +
-            `  c (shifts the curve left/right) = ${fit.c.toFixed(4)}\n` +
+            `  y = 1 / (1 + e^(-(${Regression.fmtCoef(fit.b)}*x ${fit.c >= 0 ? '+' : '-'} ${Math.abs(fit.c).toFixed(4)})))\n` +
+            `  b (steepness) = ${Regression.fmtCoef(fit.b)}\n` +
+            `  c (shifts the curve left/right) = ${Regression.fmtCoef(fit.c)}\n` +
             `  Log-loss (fit quality, lower is better): ${fit.logLoss.toFixed(4)}\n` +
             `  R² (for reference): ${fit.r2.toFixed(4)}`;
       // Fewer gradient-descent steps than the default (8000) for the
@@ -1489,7 +1523,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
-    renderWithCI(out + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+    renderWithCI(out + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
     return;
   }
 
@@ -1579,9 +1613,14 @@ document.getElementById('runBtn').addEventListener('click', () => {
       // by a constant should never change which model looks best.
       const TIME_SERIES_UNSAFE_NAMES = ['logarithmic', 'power', 'power with offset'];
       const timeSeriesOnly = document.getElementById('timeSeriesOnlyChk').checked;
-      const fullCandidatePool = timeSeriesOnly
+      const basePool = timeSeriesOnly
         ? ModelCandidates.CANDIDATES.filter(c => !TIME_SERIES_UNSAFE_NAMES.includes(c.name))
         : ModelCandidates.CANDIDATES;
+      // With bounds set, every candidate is re-fit under the bounds, so
+      // selection scores (and the final refit) all see the bounded model.
+      const fullCandidatePool = boundsSpec
+        ? basePool.map(c => ({ ...c, fit: (fxs, fys) => Regression.constrainedFit((a, b) => c.fit(a, b), [fxs, fys], boundsSpec, { sequential: /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name) }) }))
+        : basePool;
       const excludedNames = [];
       let selection = null, finalFit = null, robustNote = '', fallbackNote = '';
       for (let attempt = 0; attempt < fullCandidatePool.length; attempt++) {
@@ -1669,9 +1708,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `S-curve fit (logistic growth)\n` +
             `  y = ${Regression.formatLogisticEquation(fit)}\n` +
-            `  a (plateau height) = ${fit.a.toFixed(4)}\n` +
-            `  b (steepness) = ${fit.b.toFixed(4)}\n` +
-            `  c (shifts the curve left/right) = ${fit.c.toFixed(4)}\n` +
+            `  a (plateau height) = ${Regression.fmtCoef(fit.a)}\n` +
+            `  b (steepness) = ${Regression.fmtCoef(fit.b)}\n` +
+            `  c (shifts the curve left/right) = ${Regression.fmtCoef(fit.c)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
             robustNote;
       ciJob = { fitFn: (rxs, rys) => Regression.fitLogisticCurve(rxs, rys, { iters: 1000 }), predict: fit.predict };
@@ -1685,9 +1724,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `Exponential with offset\n` +
             `  y = ${Regression.formatExponentialOffsetEquation(fit)}\n` +
-            `  a (scale) = ${fit.a.toFixed(4)}\n` +
-            `  b (growth/decay rate) = ${fit.b.toFixed(4)}\n` +
-            `  c (levels off toward this value) = ${fit.c.toFixed(4)}\n` +
+            `  a (scale) = ${Regression.fmtCoef(fit.a)}\n` +
+            `  b (growth/decay rate) = ${Regression.fmtCoef(fit.b)}\n` +
+            `  c (levels off toward this value) = ${Regression.fmtCoef(fit.c)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitExponentialOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
@@ -1699,7 +1738,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       const fit = Regression.fitTrimmedExponential(xs, ys);
       out = titlePrefix +
             `Trimmed Exponential (ignores outliers, same trim approach as Least Trimmed Squares)\n` +
-            `  y = ${fit.a.toFixed(4)} * e^(${fit.b.toFixed(4)}*x)\n` +
+            `  y = ${Regression.fmtCoef(fit.a)} * e^(${Regression.fmtCoef(fit.b)}*x)\n` +
             `  used ${fit.trimmedCount} of ${fit.totalCount} points as inliers, ignored the rest\n` +
             `  R² (fit quality, 0-1, against all points including the ignored ones): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitTrimmedExponential(rxs, rys, { iterations: 150 }), predict: fit.predict };
@@ -1760,7 +1799,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       const fit = Regression.fitTrimmedLogisticCurve(xs, ys);
       out = titlePrefix +
             `Trimmed S-curve (ignores outliers, same trim approach as Least Trimmed Squares)\n` +
-            `  y = ${fit.a.toFixed(4)} / (1 + e^(-(${fit.b.toFixed(4)}*x ${fit.c >= 0 ? '+' : '-'} ${Math.abs(fit.c).toFixed(4)})))\n` +
+            `  y = ${Regression.fmtCoef(fit.a)} / (1 + e^(-(${Regression.fmtCoef(fit.b)}*x ${fit.c >= 0 ? '+' : '-'} ${Math.abs(fit.c).toFixed(4)})))\n` +
             `  used ${fit.trimmedCount} of ${fit.totalCount} points as inliers, ignored the rest\n` +
             `  R² (fit quality, 0-1, against all points including the ignored ones): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitTrimmedLogisticCurve(rxs, rys, { iterations: 80 }), predict: fit.predict };
@@ -1774,9 +1813,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `Power with offset\n` +
             `  y = ${Regression.formatPowerOffsetEquation(fit)}\n` +
-            `  a (scale) = ${fit.a.toFixed(4)}\n` +
-            `  b (exponent) = ${fit.b.toFixed(4)}\n` +
-            `  c (levels off toward this value) = ${fit.c.toFixed(4)}\n` +
+            `  a (scale) = ${Regression.fmtCoef(fit.a)}\n` +
+            `  b (exponent) = ${Regression.fmtCoef(fit.b)}\n` +
+            `  c (levels off toward this value) = ${Regression.fmtCoef(fit.c)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitPowerOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
@@ -1829,10 +1868,10 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `S-curve with offset\n` +
             `  y = ${Regression.formatLogisticOffsetEquation(fit)}\n` +
-            `  a (height of the rise) = ${fit.a.toFixed(4)}\n` +
-            `  b (steepness) = ${fit.b.toFixed(4)}\n` +
-            `  c (shifts the curve left/right) = ${fit.c.toFixed(4)}\n` +
-            `  d (floor it rises from) = ${fit.d.toFixed(4)}\n` +
+            `  a (height of the rise) = ${Regression.fmtCoef(fit.a)}\n` +
+            `  b (steepness) = ${Regression.fmtCoef(fit.b)}\n` +
+            `  c (shifts the curve left/right) = ${Regression.fmtCoef(fit.c)}\n` +
+            `  d (floor it rises from) = ${Regression.fmtCoef(fit.d)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitLogisticOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
@@ -2009,7 +2048,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix + 'Error: ' + e.message;
     }
   }
-  renderWithCI(out + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+  renderWithCI(out + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
 });
 
 // Scrolling the mouse wheel over a focused number input normally nudges its
