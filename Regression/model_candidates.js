@@ -873,7 +873,77 @@ function selectByWalkForward(xs, ys, {
   };
 }
 
-const ModelCandidates = { CANDIDATES, selectByExtrapolation, selectByWalkForward };
+// Interleaved (every-f-th-row) cross-validation — scores INTERPOLATION
+// accuracy, where selectByWalkForward scores extrapolation. For fold k
+// (k = 0..f-1) every row with index % f === k is held out and the model is
+// fit on the rest; every row gets tested exactly once across the f folds.
+// Using ALL f starting offsets (instead of one random one) removes the
+// luck of which offset was picked. Best for evenly spaced x; for uneven x
+// it still works (rows are taken by sorted position, not by x value).
+//
+// Score = pooled out-of-fold R² against the full dataset's variance (same
+// stable denominator as computeR2FullVariance). Also returns the pooled
+// RMSE, plus a noise-adjusted RMSE: the out-of-fold MSE includes the data's
+// own noise, which no model can predict, so noiseVar (estimated from the
+// jumpiness of neighbouring y values: mean((y[i-1]-2y[i]+y[i+1])^2)/6) is
+// subtracted to estimate error against the TRUE curve. It is clamped at 0
+// and is only a rough guide on small or very wiggly data.
+function selectByInterleavedCV(xs, ys, {
+  folds = 5, tolerance, toleranceConstant = 3,
+  complexityOf = (candidate) => candidate.params,
+} = {}) {
+  const n = xs.length;
+  const f = Math.max(2, Math.min(folds, Math.floor(n / 3)));
+  if (n < 6) throw new Error(`Need more data for interleaved cross-validation — got ${n} rows.`);
+
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
+
+  const mean = sy.reduce((a, v) => a + v, 0) / n;
+  const ssTot = sy.reduce((a, v) => a + (v - mean) ** 2, 0);
+  let d2 = 0;
+  for (let i = 1; i < n - 1; i++) d2 += (sy[i - 1] - 2 * sy[i] + sy[i + 1]) ** 2;
+  const noiseVar = n >= 3 ? d2 / (6 * (n - 2)) : 0;
+
+  const results = [];
+  for (const candidate of CANDIDATES) {
+    let ssRes = 0, failed = false;
+    for (let k = 0; k < f && !failed; k++) {
+      const trX = [], trY = [], teX = [], teY = [];
+      for (let i = 0; i < n; i++) (i % f === k ? (teX.push(sx[i]), teY.push(sy[i])) : (trX.push(sx[i]), trY.push(sy[i])));
+      if (trX.length < candidate.minFit) { failed = true; break; }
+      try {
+        const fit = candidate.fit(trX, trY);
+        for (let j = 0; j < teX.length; j++) {
+          const err = teY[j] - fit.predict(teX[j]);
+          if (!Number.isFinite(err)) { failed = true; break; }
+          ssRes += err * err;
+        }
+      } catch (e) { failed = true; }
+    }
+    if (failed) continue;
+    const mse = ssRes / n;
+    results.push({
+      candidate, mse,
+      r2: ssTot === 0 ? 1 : 1 - ssRes / ssTot,
+      rmse: Math.sqrt(mse),
+      noiseAdjustedRmse: Math.sqrt(Math.max(0, mse - noiseVar)),
+    });
+  }
+  if (!results.length) throw new Error('No candidate model could be fit across the interleaved folds.');
+
+  const effectiveTolerance = tolerance !== undefined ? tolerance : toleranceConstant / n;
+  const bestR2 = Math.max(...results.map(r => r.r2));
+  const contenders = results.filter(r => r.r2 >= bestR2 - effectiveTolerance);
+  const best = contenders.reduce((s, r) => (complexityOf(r.candidate) < complexityOf(s.candidate) ? r : s));
+  return {
+    name: best.candidate.name, candidate: best.candidate,
+    r2: best.r2, rmse: best.rmse, noiseAdjustedRmse: best.noiseAdjustedRmse,
+    noiseVar, folds: f, all: results,
+  };
+}
+
+const ModelCandidates = { CANDIDATES, selectByExtrapolation, selectByWalkForward, selectByInterleavedCV };
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = ModelCandidates;
 } else {

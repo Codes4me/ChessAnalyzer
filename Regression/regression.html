@@ -127,6 +127,12 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
       <option value="sarimax">SARIMAX (auto seasonal order): ARIMA plus a repeating cycle</option>
       <option value="prophet">Prophet-style (auto changepoints + seasonality): trend bends + repeating cycle</option>
     </optgroup>
+    <optgroup label="Interpolation (fill in between rows)">
+      <option value="interp-auto">Auto interpolation (connect-the-dots, AR(1), LOESS or spline — picked by cross-validation)</option>
+      <option value="connect-dots">Connect the dots (straight lines between points, clamped 10%)</option>
+      <option value="loess">LOESS (local straight-line fit, smooths noise; span picked automatically)</option>
+      <option value="spline">Natural cubic spline (smooth curve through the trend, smooths noise)</option>
+    </optgroup>
     <optgroup id="multiVarOptGroup" label="Multi-variable (multiple X columns)">
       <option value="multi-linear">Multi-variable: Plain Linear</option>
       <option value="multi-lts">Multi-variable: Least Trimmed Squares (ignores outliers)</option>
@@ -218,7 +224,9 @@ let groups = [];
 // State from the most recent fit, kept around so the "Predict at X" button
 // (a separate control from the main Run button) can use it without re-running
 // the whole fit. Set inside the run handler once xs/ys/predict are final.
-let lastPredictFn = null, lastFitXs = null, lastFitYs = null, lastFitOrdinal = false;
+let lastPredictFn = null, lastFitXs = null, lastFitYs = null, lastFitOrdinal = false, lastFitIsInterpolator = false;
+// Interpolation models: predict-at-X uses a cross-validated prediction interval, rebuilt lazily from this fit function.
+let lastIntervalFitFn = null, lastIntervalBuilder = null, lastBoundsSpec = null;
 
 // 1-based "dense" rank of each value: equal values share a rank, and each
 // distinct value is exactly one step above the one before it —
@@ -1380,7 +1388,8 @@ document.getElementById('runBtn').addEventListener('click', () => {
   if (logY && ys.some(v => v <= 0)) { logY = false; logNotes.push('Y has values ≤ 0, so log scale Y was skipped.'); }
   const logNoteText = logNotes.length ? '\n' + logNotes.join('\n') : '';
   const plotScatter = (predictFn) => {
-    lastPredictFn = predictFn; lastFitXs = xs; lastFitYs = ys; lastFitOrdinal = ordinalX;
+    lastPredictFn = predictFn; lastFitXs = xs; lastFitYs = ys; lastFitOrdinal = ordinalX; lastFitIsInterpolator = false;
+    lastIntervalFitFn = null; lastIntervalBuilder = null; lastBoundsSpec = boundsSpec;
     document.getElementById('knnPredictRow').style.display = 'block';
     document.getElementById('knnPredictResult').textContent = '';
     drawScatter(xs, ys, predictFn, logX, logY);
@@ -1407,6 +1416,11 @@ document.getElementById('runBtn').addEventListener('click', () => {
     // informative about none of them) and gets flagged as "Laplace fits
     // better than Gaussian" by the error-distribution check, a
     // statistically meaningless statement for a classification residual.
+    // Interpolation models pass through (or very near) every training point, so
+    // their residuals on the training rows are ~0 by construction and every
+    // test below would be meaningless; their honest quality number is the
+    // cross-validated R² shown in the fit summary instead.
+    if (modelType === 'connect-dots' || modelType === 'interp-auto') return '';
     if (modelType === 'discrete' || !lastPredictFn || xs.length < 8) return '';
     const residuals = xs.map((x, i) => ys[i] - lastPredictFn(x));
     const sw = Regression.shapiroWilkTest(residuals);
@@ -1890,6 +1904,65 @@ document.getElementById('runBtn').addEventListener('click', () => {
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
+  } else if (modelType === 'loess') {
+    try {
+      const fit = Regression.fitLoess(xs, ys);
+      const cv = Regression.interleavedCvR2(xs, ys, Regression.fitLoess);
+      out = titlePrefix +
+            `LOESS (local linear regression, tricube weights) -- a smoothed curve, not a formula\n` +
+            `  Each prediction fits a straight line to the nearest ${(100 * fit.span).toFixed(0)}% of the points (span chosen by leave-one-out cross-validation)\n` +
+            (cv ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
+                : `  Cross-validated R²: not available (needs at least 6 rows)`);
+      plotScatter(fit.predict);
+      lastIntervalFitFn = (a, b) => window.Regression.fitLoess(a, b);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
+  } else if (modelType === 'spline') {
+    try {
+      const fit = Regression.fitNaturalCubicSpline(xs, ys);
+      const cv = Regression.interleavedCvR2(xs, ys, (tx, ty) => window.Regression.fitNaturalCubicSpline(tx, ty)); // unconstrained: don't refit every CV fold with bound anchors
+      out = titlePrefix +
+            `Natural cubic spline -- a smooth curve, linear beyond the first/last knot\n` +
+            `  ${Regression.formatSplineEquation(fit)}\n` +
+            `  R² (fit quality on the data it was fit to, 0-1): ${fit.r2.toFixed(4)}\n` +
+            (cv ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
+                : `  Cross-validated R²: not available (too few rows for the spline to be refit on held-out folds)`);
+      plotScatter(fit.predict);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
+  } else if (modelType === 'connect-dots') {
+    try {
+      const fit = Regression.fitConnectDots(xs, ys);
+      out = titlePrefix +
+            `Connect the dots (clamped 10%) -- interpolation between rows, not a formula\n` +
+            `  ${Regression.formatConnectDotsEquation(fit)}\n` +
+            (fit.cvR2 !== null
+              ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${fit.cvR2.toFixed(4)}   RMSE ${fit.cvRmse.toFixed(4)}\n`
+              : `  Cross-validated R²: not available (needs at least 6 rows)\n`) +
+            `  (In-sample R² would be 1 by construction, so it isn't shown.)`;
+      plotScatter(fit.predict);
+      lastFitIsInterpolator = true;
+      lastIntervalFitFn = (a, b) => window.Regression.fitConnectDots(a, b);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
+  } else if (modelType === 'interp-auto') {
+    try {
+      const fit = Regression.fitInterpolationAuto(xs, ys);
+      const fmt = v => (v === null || v === undefined ? 'n/a (couldn\'t be fit)' : v.toFixed(4));
+      out = titlePrefix +
+            `Auto interpolation -- picked: ${fit.chosen}\n` +
+            `  Cross-validated R² (every 5th row held out in turn -- how well each fills gaps):\n` +
+            Object.entries(fit.cvScores).map(([name, v]) => `    ${(name + ':').padEnd(34)}${fmt(v)}`).join('\n') + '\n' +
+            `  Rule: highest cross-validated R² wins; ties go to AR(1), then connect-the-dots, then LOESS, then spline. Fewer than 6 rows: connect-the-dots.`;
+      plotScatter(fit.predict);
+      lastFitIsInterpolator = true;
+      lastIntervalFitFn = (a, b) => window.Regression.fitInterpolationAuto(a, b);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
   } else if (modelType === 'persistence') {
     try {
       const fit = Regression.fitPersistence(xs, ys);
@@ -2011,7 +2084,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
                   : `Curve fit (degree ${fit.degree})`;
 
       // Robust refit gate (regression.js: maybeRobustRefit) — only engages
-      // past a bootstrap-confirmed ΔBIC>=45 bar (error_dist_refit_threshold_test.js),
+      // past a ΔBIC bar (2 log-space; max(14, n/4) raw-value) (was 45; see ROBUST_REFIT_FLAT_DELTA_BIC in regression.js),
       // and only when there's no user-supplied weight column: combining a
       // user's own measurement-weight scheme with this gate's own IRLS
       // reweighting was never tested, so skip the gate rather than guess.
@@ -2070,6 +2143,34 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
   const K = parseInt(document.getElementById('knnK').value, 10);
   const rate = parseFloat(document.getElementById('knnRate').value);
   if (!Number.isFinite(queryX)) { resultEl.textContent = 'Enter a valid X value.'; return; }
+  if (lastIntervalFitFn) {
+    // Interpolation models pass near every training point, so training residuals say nothing about
+    // gap error. Use the cross-validated prediction interval: errors on held-out blocks of rows,
+    // using only nearby x, widened for the uncertainty in the estimated spread (95% for a NEW observation).
+    resultEl.textContent = lastFitXs.length > 1500 ? 'Building the cross-validated interval (large dataset, this can take several seconds)...' : 'Building the cross-validated interval...';
+    setTimeout(() => {
+      try {
+        if (!lastIntervalBuilder) lastIntervalBuilder = window.Regression.interpolationIntervalBuilder(lastFitXs, lastFitYs, lastIntervalFitFn);
+        if (!lastIntervalBuilder) { resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(Not enough rows for a cross-validated interval: needs at least 12.)`; return; }
+        const iv = lastIntervalBuilder.at(queryX);
+        const point = lastPredictFn(queryX);
+        if (!iv) { resultEl.textContent = `Predicted Y at x=${queryX}: ${point.toFixed(4)}\n(No interval: x=${queryX} is outside the data range. The interval only covers between the first and last X.)`; return; }
+        let lo = iv.lowerWide, hi = iv.upperWide;
+        if (lastBoundsSpec) { lo = window.Regression.clampToBounds(lastBoundsSpec, queryX, lo); hi = window.Regression.clampToBounds(lastBoundsSpec, queryX, hi); }
+        resultEl.textContent =
+          `Predicted Y at x=${queryX}: ${point.toFixed(4)}\n` +
+          `95% prediction interval for a new observation: [${lo.toFixed(4)}, ${hi.toFixed(4)}]\n` +
+          `(from cross-validated errors of rows the model never saw, using only nearby x values; the gap at this x is ${iv.gap.toPrecision(3)} wide, about ${Math.round(iv.effectiveN)} nearby errors used, typical error ${iv.sd.toPrecision(3)}; widened by ${((iv.multiplierWide / 1.96 - 1) * 100).toFixed(0)}% for uncertainty in that error estimate)`;
+      } catch (e) {
+        resultEl.textContent = 'Could not build the interval: ' + e.message;
+      }
+    }, 20);
+    return;
+  }
+  if (lastFitIsInterpolator) {
+    resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(No prediction interval for this model.)`;
+    return;
+  }
   const pi = Regression.knnPredictionInterval(lastFitXs, lastFitYs, lastPredictFn, queryX, { K, rate });
   if (!pi) { resultEl.textContent = 'Not enough data points for a KNN interval.'; return; }
   resultEl.textContent =

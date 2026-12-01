@@ -2881,6 +2881,388 @@ function formatAR1Equation(fit) {
   return `y_next = ${fmtCoef(fit.phi)}*y_previous ${sign} ${fmtCoef(Math.abs(fit.c))}  (one step per row, stepping forward from the last training row)`;
 }
 
+// ---------------------------------------------------------------------------
+// Interpolation models (filling in BETWEEN rows, not forecasting past the end).
+// Chosen over every other model type in this file by an interpolation-
+// specific bootstrap study (every 4th row held out; see interp_all_models.js,
+// interp_pool_configs.js, cd_flat_check.js, clamp10_ar1_tolerance.js):
+// plain connect-the-dots beat every fitted curve on this project's real
+// corpus, and a cross-validated pick between it and AR(1) was marginally
+// better still. Differences between the final candidates were small and not
+// individually significant, so treat this as a sensible default, not a proven
+// optimum.
+//
+// fitConnectDots: straight lines between neighbouring points (sorted by x).
+// Past the first/last point the end segment keeps going, but predictions are
+// never allowed outside [min y - margin*range, max y + margin*range]
+// (margin 10% by default) -- unclamped, a spiky end point sent one test
+// dataset's score to -445; a hard flat edge fixed that but cost accuracy on
+// ordinary trending edges, and a 10-25% margin kept most of it.
+// LOESS (local linear regression, tricube weights). To predict at x it takes the
+// k = ceil(span*n) nearest points (at least 4), weights them by (1-(d/h)^3)^3
+// where h is the distance to the k-th nearest, and fits a weighted straight line.
+// The span (0.3-1.0) is chosen by leave-one-out CV over a small grid. Data are
+// sorted by x once, so the nearest points are found by walking outwards from x
+// (O(k) per prediction) instead of sorting every point by distance each time
+// (O(n log n)) -- the brute-force version was fine at a few hundred rows and
+// hopeless at thousands. Above 300 rows the span search scores only ~300 evenly
+// spaced leave-one-out points (identical to full leave-one-out at 300 or fewer).
+function fitLoess(xs, ys) {
+  if (xs.length !== ys.length) throw new Error('X and Y must have the same number of values.');
+  const n = xs.length;
+  if (n < 8) throw new Error(`LOESS needs at least 8 points (got ${n}).`);
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const px = order.map(i => xs[i]), py = order.map(i => ys[i]);
+  const near = new Int32Array(n);
+  const localFit = (x0, span, skip) => {
+    const k = Math.max(4, Math.min(skip >= 0 ? n - 1 : n, Math.ceil(span * n)));
+    let lo = 0, hi = n;                                   // first index with px >= x0
+    while (lo < hi) { const m = (lo + hi) >> 1; if (px[m] >= x0) hi = m; else lo = m + 1; }
+    let l = lo - 1, r = lo, h = 0;
+    for (let c = 0; c < k; c++) {
+      if (l === skip) l--;
+      if (r === skip) r++;
+      let pickLeft;
+      if (l < 0) pickLeft = false; else if (r >= n) pickLeft = true; else pickLeft = (x0 - px[l] <= px[r] - x0);
+      const idx = pickLeft ? l-- : r++;
+      near[c] = idx; h = Math.abs(px[idx] - x0);
+    }
+    h = h || 1e-12;
+    let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
+    for (let c = 0; c < k; c++) {
+      const i = near[c], u = Math.abs(px[i] - x0) / (h * 1.0000001), w = u >= 1 ? 0 : (1 - u ** 3) ** 3;
+      sw += w; swx += w * px[i]; swy += w * py[i]; swxx += w * px[i] * px[i]; swxy += w * px[i] * py[i];
+    }
+    if (sw <= 0) return py[near[0]];
+    const mx = swx / sw, my = swy / sw, sxx = swxx - sw * mx * mx, sxy = swxy - sw * mx * my;
+    return Math.abs(sxx) < 1e-12 * (1 + swxx) ? my : my + (sxy / sxx) * (x0 - mx);
+  };
+  const stride = Math.max(1, Math.ceil(n / 300));
+  let bestSpan = 1, bestErr = Infinity;
+  for (const span of [0.3, 0.4, 0.5, 0.6, 0.75, 1.0]) {
+    let err = 0;
+    for (let i = 0; i < n; i += stride) err += (py[i] - localFit(px[i], span, i)) ** 2;
+    if (err < bestErr) { bestErr = err; bestSpan = span; }
+  }
+  const predict = x => (Number.isFinite(x) ? localFit(x, bestSpan, -1) : NaN);
+  return { type: 'loess', span: bestSpan, predict, n };
+}
+
+// Core fit only (no cross-validation). The cross-validation below must call THIS,
+// not fitConnectDots: fitConnectDots itself runs the cross-validation, so using it
+// inside the folds would recurse (each fold running its own CV) and blow up
+// exponentially with n -- hung the page at ~100 rows.
+function fitConnectDotsCore(xs, ys, { clampMargin = 0.1 } = {}) {
+  if (xs.length !== ys.length) throw new Error('X and Y must have the same number of values.');
+  const n = xs.length;
+  if (n < 2) throw new Error('Connect-the-dots needs at least 2 points.');
+  const idx = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const px = idx.map(i => xs[i]), py = idx.map(i => ys[i]);
+  const lo = Math.min(...py), hi = Math.max(...py), pad = clampMargin * (hi - lo);
+  const predict = x => {
+    if (!Number.isFinite(x)) return NaN;
+    let a = 0, b = n - 1;                       // first index j >= 1 with px[j] >= x (clamped to n-1)
+    while (b - a > 1) { const m = (a + b) >> 1; if (px[m] >= x) b = m; else a = m; }
+    const j = Math.max(1, b);
+    const span = px[j] - px[j - 1];
+    const y = span === 0 ? py[j - 1] : py[j - 1] + (py[j] - py[j - 1]) * (x - px[j - 1]) / span;
+    return Math.min(hi + pad, Math.max(lo - pad, y));
+  };
+  return { type: 'connect-dots', clampMargin, predict, n };
+}
+
+function fitConnectDots(xs, ys, { clampMargin = 0.1 } = {}) {
+  const fit = fitConnectDotsCore(xs, ys, { clampMargin });
+  const cv = interleavedCvR2(xs, ys, (tx, ty) => fitConnectDotsCore(tx, ty, { clampMargin }));
+  return { ...fit, cvR2: cv ? cv.r2 : null, cvRmse: cv ? cv.rmse : null };
+}
+
+function formatConnectDotsEquation(fit) {
+  return `straight lines between neighbouring points (sorted by x); past the ends the end line continues but predictions are capped at the data's y range +/- ${(100 * fit.clampMargin).toFixed(0)}%`;
+}
+
+// Interleaved cross-validation: every f-th row (starting at each offset in
+// turn) is held out, the model is fit on the rest, and every row is scored
+// exactly once -- pooled out-of-fold R² (vs the data's own variance) and
+// RMSE. Rows are sorted by x first. Returns null if too few rows or any
+// fold's fit/prediction fails. This is the honest "how good is this at
+// filling in the gaps" number: in-sample R² is trivially 1 for an
+// interpolator.
+function interleavedCvR2(xs, ys, fitFn, folds = 5) {
+  const n = xs.length;
+  if (n < 6) return null;
+  const f = Math.max(2, Math.min(folds, Math.floor(n / 3)));
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
+  const mean = sy.reduce((a, v) => a + v, 0) / n;
+  const ssTot = sy.reduce((a, v) => a + (v - mean) ** 2, 0);
+  let ssRes = 0;
+  for (let k = 0; k < f; k++) {
+    const trX = [], trY = [], teX = [], teY = [];
+    for (let i = 0; i < n; i++) (i % f === k ? (teX.push(sx[i]), teY.push(sy[i])) : (trX.push(sx[i]), trY.push(sy[i])));
+    try {
+      const predict = fitFn(trX, trY).predict;
+      for (let j = 0; j < teX.length; j++) {
+        const e = teY[j] - predict(teX[j]);     // one argument only: AR(1)'s predict reads a 2nd arg as "previous real y"
+        if (!Number.isFinite(e)) return null;
+        ssRes += e * e;
+      }
+    } catch (e) { return null; }
+  }
+  return { r2: ssTot === 0 ? 1 : 1 - ssRes / ssTot, rmse: Math.sqrt(ssRes / n) };
+}
+
+// Auto interpolation: picks the best of connect-the-dots (clamped 10%), AR(1),
+// natural cubic spline and LOESS by interleaved cross-validation on the data it
+// is given: the highest out-of-fold R² wins, ties going to AR(1), then
+// connect-the-dots, then LOESS, then spline. A model that can't be fit (too few
+// rows, etc.) is skipped. With fewer than 6 rows it is connect-the-dots alone.
+// Study (cv_pool_test.js): on the real corpus the 4-model pool was never worse
+// than connect-the-dots + AR(1) alone (trimmed R² 0.9792 vs 0.9785, tiny); on
+// synthetic noisy curves it roughly halved the error at noise >= 0.25 and cost
+// almost nothing at zero noise, and on a wiggly multi-wave curve cross-validation
+// correctly rejected the smoothers. Real-corpus gain is small; the synthetic
+// gain only applies to data with genuinely independent noise.
+function fitInterpolationAuto(xs, ys) {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
+  const cd = fitConnectDots(xs, ys);
+  const cands = [
+    { key: 'ar', name: 'AR(1)', fit: fitAR1 },
+    { key: 'cd', name: 'connect-the-dots (clamped 10%)', fit: fitConnectDotsCore, ready: cd, cv: cd.cvR2 },
+    { key: 'lo', name: 'LOESS', fit: fitLoess },
+    { key: 'sp', name: 'natural cubic spline', fit: (x, y) => fitNaturalCubicSpline(x, y) },
+  ];                                                      // order = tie-break preference
+  const scores = {};
+  let best = null;
+  for (const c of cands) {
+    let cv = c.cv !== undefined ? c.cv : null;
+    if (c.cv === undefined) { try { const r = interleavedCvR2(sx, sy, c.fit); cv = r ? r.r2 : null; } catch (e) { cv = null; } }
+    scores[c.key] = cv;
+    if (cv !== null && Number.isFinite(cv) && (best === null || cv > best.cv + 1e-12)) best = { ...c, cv };
+  }
+  if (best === null) best = { ...cands[1], cv: cd.cvR2 };
+  let chosenFit = null;
+  try { chosenFit = best.ready || best.fit(sx, sy); } catch (e) { best = { ...cands[1], cv: cd.cvR2 }; chosenFit = cd; }
+  return {
+    type: 'interpolation-auto',
+    chosen: best.name,
+    cvR2: best.cv,
+    cvScores: { 'connect-the-dots (clamped 10%)': scores.cd, 'AR(1)': scores.ar, 'LOESS': scores.lo, 'natural cubic spline': scores.sp },
+    fit: chosenFit,
+    predict: (x, knownPrevY) => chosenFit.predict(x, knownPrevY),
+  };
+}
+
+// Prediction interval for a NEW OBSERVATION at x, for interpolation models, from
+// cross-validated errors (the training-row residuals of an interpolator are ~0, so
+// the usual residual-based interval is meaningless for them).
+//   1. Errors from rows the model never saw: blocks of b = 1..maxBlock consecutive
+//      rows are held out (a block every P = max(3b, b+4) rows, at several offsets),
+//      the model is refit without them, and each held-out row's error is recorded
+//      with the width g of the gap it sat in (x distance between the training rows
+//      on either side) and its relative position t in that gap. Block sizes above 1
+//      are what let the error be learned as a function of gap width.
+//   2. Error variance model e^2 ~ a + c*h^2, h = g^2*t*(1-t): `a` is noise,
+//      `c*h^2` is the curve bending between points (linear-interpolation error is
+//      proportional to g^2*t*(1-t)). Fit by weighted least squares with a, c >= 0.
+//   3. Non-constant error across x: the fit uses only held-out errors NEAR the query
+//      x (tricube weights, adaptive bandwidth = distance to the ~20% nearest, at
+//      least 40, errors), so a noisy stretch gets a wider interval than a quiet one.
+//   4. At query x the actual gap g and position t of x between its training
+//      neighbours give the predicted sd = sqrt(a + c*h^2); the interval is
+//      point +/- z*sd (z from the normal, or optionally empirical weighted
+//      quantiles of the locally standardised errors).
+// Only covers x inside the data range (returns null outside). Returns null when
+// there are too few rows for a meaningful error table (< 12).
+// COVERAGE TEST RESULT (interval_coverage_test.js, 95% nominal): the local-x fit with
+// NO gap term (the default, useGap=false) was the best-calibrated: 93.0% on 48,000
+// synthetic new observations and 96.5% on 21 real datasets, and it fixed non-constant
+// noise (varying-noise right half: plain CV 86.0% -> 92.4%, left half 98.6% -> 93.7%).
+// The gap/bending term (useGap=true) did NOT help: 88.9% when combined with local-x,
+// 88.5% when its coefficient was fit globally. Likely cause (untested): a noise term
+// that ignores that interpolating near a data point leans on ONE noisy neighbour
+// (variance ~ sigma^2*(1+t^2+(1-t)^2)), which the e^2 ~ a + c*h^2 form can't express.
+// Follow-up (interval_coverage_results_nu.txt): scaling the noise variance by the
+// two-neighbour factor (1+t^2+(1-t)^2)/1.5 (noiseShape, now on by default) moved coverage
+// 93.0% -> 93.4% on synthetic data and 96.5% -> 96.1% on real data (both toward 95%).
+// It did NOT rescue the gap term (still 89.4% with it), so that term stays off and the
+// "neighbour-noise" explanation for its failure is NOT confirmed. The factor is derived for
+// straight-line interpolation and only tested with connect-the-dots as the model.
+// Spread-error test (interval_spread_estimation.js): errors measured against the TRUE spread are
+// normal (excess kurtosis -0.01, tails exact) and cover 95.0%; the whole shortfall (93.2%) is
+// random error in the estimated sd (~30% relative, ~3% bias). spreadInflation (now default)
+// widens the multiplier for that: 93.4% -> 95.3% on synthetic data, and with Auto / LOESS as the
+// model 95.4% / 95.9%; on the real corpus 96.1% -> 96.8% (slightly conservative). at() returns
+// both the plain (lower/upper) and widened (lowerWide/upperWide) bounds.
+// opts: level (0.95), maxBlock (4), useGap (false), local (true), noiseShape (true), spreadInflation (true), blocks (override
+// list of block sizes), empirical (false). The flags exist so the pieces can be
+// tested separately (interval_coverage_test.js).
+function interpolationIntervalBuilder(xs, ys, fitFn, { level = 0.95, maxBlock = 4, useGap = false, local = true, blocks = null, empirical = false, gapGlobal = false, noiseShape = true, spreadInflation = true } = {}) {
+  const n = xs.length;
+  if (n < 12) return null;
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
+  const X = [], H = [], E = [], T = [];
+  for (const b of (blocks || Array.from({ length: maxBlock }, (_, i) => i + 1))) {
+    const P = Math.max(3 * b, b + 4);
+    if (n < 2 * P) continue;
+    const nOff = n <= 200 ? P : Math.min(P, 3);
+    for (let o = 0; o < nOff; o++) {
+      const k = Math.floor(o * P / nOff);
+      const held = new Uint8Array(n);
+      for (let i = 1; i <= n - 2; i++) if (((i - k) % P + P) % P < b) held[i] = 1;   // interior rows only, so every block has a training row on each side
+      const trX = [], trY = [];
+      for (let i = 0; i < n; i++) if (!held[i]) { trX.push(sx[i]); trY.push(sy[i]); }
+      let predict;
+      try { predict = fitFn(trX, trY).predict; } catch (e) { continue; }
+      for (let i = 1; i < n - 1; i++) {
+        if (!held[i] || held[i - 1]) continue;                  // start of a held-out block
+        let j = i; while (j < n && held[j]) j++;               // block rows i..j-1, training neighbours i-1 and j
+        if (j >= n) continue;
+        const g = sx[j] - sx[i - 1];
+        for (let m = i; m < j; m++) {
+          const pr = predict(sx[m]);
+          if (!Number.isFinite(pr)) continue;
+          const t = g > 0 ? (sx[m] - sx[i - 1]) / g : 0.5;
+          X.push(sx[m]); H.push(g * g * t * (1 - t)); E.push(sy[m] - pr); T.push(t);
+        }
+      }
+    }
+  }
+  const N = X.length;
+  if (N < 20) return null;
+  const finalPredict = fitFn(sx, sy).predict;
+  const xMin = sx[0], xMax = sx[n - 1];
+  const zNorm = (() => { // inverse normal CDF (Acklam) for the two-sided level
+    const p = 0.5 + level / 2, a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239], b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572], c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783], d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+    if (p > 0.97575) { const q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+    const q = p - 0.5, r = q * q; return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  })();
+  const e2 = E.map(e => e * e), h2 = H.map(h => h * h);
+  // noiseShape: interpolating at relative position t between two noisy neighbours has
+  // noise variance sigma^2*(1 + t^2 + (1-t)^2) (the prediction leans on one neighbour near
+  // a data point), normalised to 1 at the midpoint t = 0.5. u = that factor (or 1 if off).
+  const nuOf = t => noiseShape ? (1 + t * t + (1 - t) * (1 - t)) / 1.5 : 1;
+  const U = T.map(nuOf);
+  // weights near x0 (or all ones), then NNLS fit of e^2 = a + c*h^2
+  const weightsAt = (x0) => {
+    if (!local) return { w: new Float64Array(N).fill(1), neff: N };
+    const d = X.map(x => Math.abs(x - x0));
+    const kLoc = Math.min(N, Math.max(40, Math.round(0.2 * N)));
+    const bw = [...d].sort((p, q) => p - q)[kLoc - 1] * 1.0001 || 1e-12;
+    const w = new Float64Array(N); let s1 = 0, s2 = 0;
+    for (let j = 0; j < N; j++) { const u = d[j] / bw; w[j] = u >= 1 ? 0 : (1 - u ** 3) ** 3; s1 += w[j]; s2 += w[j] * w[j]; }
+    return { w, neff: s2 > 0 ? s1 * s1 / s2 : 0 };
+  };
+  const fitVar = (w) => {
+    let sw = 0, sh = 0, shh = 0, sy2 = 0, shy = 0;
+    for (let j = 0; j < N; j++) { const wj = w[j]; if (!wj) continue; sw += wj * U[j] * U[j]; sh += wj * U[j] * h2[j]; shh += wj * h2[j] * h2[j]; sy2 += wj * U[j] * e2[j]; shy += wj * h2[j] * e2[j]; }
+    if (sw <= 0) return { a: 0, c: 0 };
+    const meanE2 = sy2 / sw;
+    if (!useGap) return { a: meanE2, c: 0 };
+    const det = sw * shh - sh * sh;
+    let a, c;
+    if (Math.abs(det) < 1e-18 * (1 + sw * shh)) return { a: meanE2, c: 0 };
+    a = (sy2 * shh - sh * shy) / det; c = (sw * shy - sh * sy2) / det;
+    if (c < 0) { c = 0; a = meanE2; }
+    else if (a < 0) { a = 0; c = shh > 0 ? shy / shh : 0; }
+    return { a, c };
+  };
+  // gapGlobal: the gap/bending coefficient c is fit once from ALL errors (stable), and only
+  // the noise level `a` is estimated locally -- a 2-parameter local fit was too noisy.
+  const globalFit = (() => { const all = new Float64Array(N).fill(1); return fitVar(all); })();
+  const fitVarHybrid = (w) => {
+    let sw = 0, s = 0;
+    for (let j = 0; j < N; j++) { if (!w[j]) continue; sw += w[j] * U[j] * U[j]; s += w[j] * U[j] * (e2[j] - globalFit.c * h2[j]); }
+    return { a: sw > 0 ? Math.max(s / sw, 0) : globalFit.a, c: globalFit.c };
+  };
+  // spreadInflation: the estimated sd carries random error (spread_error_test: ~30% relative at
+  // ~80 effective nearby errors, essentially unbiased), and an interval built on a noisy sd covers
+  // less than nominal even when errors are perfectly normal (93.2% vs 95.0% with the true sd).
+  // The multiplier k solves  E_u[ P(|Z| <= k*exp(s*u)) ] = level, u ~ N(0,1), with the log-sd
+  // scatter s modelled as 2.3/sqrt(effective n) (fit to the simulation: 0.29 at neff~52, 0.24 at ~109).
+  const zq = Array.from({ length: 200 }, (_, i) => { let lo = -6, hi = 6; const u = (i + 0.5) / 200; for (let it = 0; it < 40; it++) { const m = (lo + hi) / 2; (0.5 * (1 + erfApprox(m / Math.SQRT2)) < u) ? lo = m : hi = m; } return (lo + hi) / 2; });
+  function erfApprox(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
+  const inflatedZ = (neff) => {
+    const sLog = Math.min(0.8, 2.3 / Math.sqrt(Math.max(neff, 4)));
+    const cover = k => zq.reduce((a, z) => a + erfApprox(k * Math.exp(sLog * z) / Math.SQRT2), 0) / zq.length;
+    let lo = zNorm, hi = zNorm * 3;
+    for (let it = 0; it < 40; it++) { const m = (lo + hi) / 2; cover(m) < level ? lo = m : hi = m; }
+    return (lo + hi) / 2;
+  };
+  const wq = (vals, w, p) => {                                  // weighted quantile
+    const idx = vals.map((_, i) => i).filter(i => w[i] > 0).sort((i, j) => vals[i] - vals[j]);
+    let tot = 0; for (const i of idx) tot += w[i];
+    let acc = 0; for (const i of idx) { acc += w[i]; if (acc >= p * tot) return vals[i]; }
+    return vals[idx[idx.length - 1]];
+  };
+  return {
+    errorCount: N,
+    at(x0) {
+      if (!Number.isFinite(x0) || x0 < xMin || x0 > xMax) return null;
+      let lo = 0, hi = n - 1;                                   // bracketing training rows
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (sx[m] > x0) hi = m; else lo = m; }
+      const g = sx[hi] - sx[lo], t = g > 0 ? (x0 - sx[lo]) / g : 0.5, h = g * g * t * (1 - t);
+      const { w, neff } = weightsAt(x0), { a, c } = gapGlobal && useGap ? fitVarHybrid(w) : fitVar(w);
+      const sd = Math.sqrt(Math.max(a * nuOf(t) + c * h * h, 0));
+      const point = finalPredict(x0);
+      const zUse = spreadInflation ? inflatedZ(neff) : zNorm;
+      let lower = point - zUse * sd, upper = point + zUse * sd;
+      if (empirical) {
+        const z = E.map((e, j) => e / Math.max(Math.sqrt(a * U[j] + c * h2[j]), 1e-12));
+        lower = point + sd * wq(z, w, (1 - level) / 2); upper = point + sd * wq(z, w, 1 - (1 - level) / 2);
+      }
+      const zWide = inflatedZ(neff);       // always reported too, so callers can show/choose the widened interval
+      return { point, lower, upper, sd, gap: g, position: t, effectiveN: neff, noiseVar: a * nuOf(t), bendCoef: c, multiplier: zUse,
+               lowerWide: point - zWide * sd, upperWide: point + zWide * sd, multiplierWide: zWide };
+    },
+  };
+}
+
+// ARX / ARIMAX(1,d,0): AR(1) plus exogenous regressors (extra columns known at the time
+// being predicted).  d = 0:  y_t = c + phi*y_(t-1) + sum_j beta_j*e_(t,j) + noise.
+// d = 1 (ARIMAX(1,1,0)): the same model on first differences,
+//   dy_t = c + phi*dy_(t-1) + sum_j beta_j*de_(t,j),  predicting y_t = y_(t-1) + dy_t.
+// Same shrinkage on phi as fitAR1 (phi_ols * pairs / (pairs + shrinkage)); c and the betas
+// are then refit by OLS on y_t - phi*y_(t-1), so the shrunk phi doesn't leave them biased.
+// exog = array of n rows, each an array of k numbers (rows in the same order as ys).
+// predict(exogRow, prevY, prevPrevY, prevExogRow) is a ONE-STEP forecast from real
+// previous values (prevPrevY / prevExogRow only used when d = 1) -- there is no multi-step
+// recursion because future exogenous values are not known.
+function fitARX(exog, ys, { d = 0, shrinkage = 1.5 } = {}) {
+  const n = ys.length;
+  if (!Array.isArray(exog) || exog.length !== n || !Array.isArray(exog[0]) || !exog[0].length) throw new Error('ARX needs one exogenous row (array of numbers) per y value.');
+  const k = exog[0].length;
+  if (d !== 0 && d !== 1) throw new Error('d must be 0 or 1.');
+  const lag = d + 1;
+  const pairs = n - 1 - d;
+  if (pairs < k + 3) throw new Error(`Need at least ${k + 4 + d} rows for an ARX fit with ${k} exogenous column(s) (got ${n}).`);
+  const target = [], ylag = [], E = [];
+  for (let t = lag; t < n; t++) {
+    if (d === 0) { target.push(ys[t]); ylag.push(ys[t - 1]); E.push(exog[t]); }
+    else { target.push(ys[t] - ys[t - 1]); ylag.push(ys[t - 1] - ys[t - 2]); E.push(exog[t].map((v, j) => v - exog[t - 1][j])); }
+  }
+  const ols = fitMultiLinear(target.map((_, i) => [ylag[i], ...E[i]]), target);
+  const phi = ols.coeffs[0] * target.length / (target.length + shrinkage);
+  const adj = fitMultiLinear(E, target.map((v, i) => v - phi * ylag[i]));
+  const c = adj.intercept, beta = adj.coeffs;
+  const predict = (exogRow, prevY, prevPrevY, prevExogRow) => {
+    if (d === 0) return c + phi * prevY + beta.reduce((a, b, j) => a + b * exogRow[j], 0);
+    return prevY + c + phi * (prevY - prevPrevY) + beta.reduce((a, b, j) => a + b * (exogRow[j] - prevExogRow[j]), 0);
+  };
+  let sse = 0;
+  for (let i = 0; i < target.length; i++) { const e = target[i] - (c + phi * ylag[i] + beta.reduce((a, b, j) => a + b * E[i][j], 0)); sse += e * e; }
+  const mu = target.reduce((a, v) => a + v, 0) / target.length, sst = target.reduce((a, v) => a + (v - mu) ** 2, 0);
+  return { type: d === 0 ? 'ARX(1)' : 'ARIMAX(1,1,0)', d, c, phi, beta, r2: sst === 0 ? 1 : 1 - sse / sst, predict, exogColumns: k };
+}
+
+function formatARXEquation(fit) {
+  const terms = fit.beta.map((b, j) => ` ${b >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(b))}*exog${j + 1}`).join('');
+  const dy = fit.d === 1 ? 'dy' : 'y';
+  return `${dy}_next = ${fmtCoef(fit.c)} + ${fmtCoef(fit.phi)}*${dy}_previous${terms}${fit.d === 1 ? '   (dy = change from the previous row; predicts y_prev + dy_next)' : ''}`;
+}
+
 // AR(2): y_t = c + phi1*y_(t-1) + phi2*y_(t-2) + noise — one more lag than
 // AR(1), for the autocorrelated cases a single lag doesn't fully capture
 // (e.g. residual structure with damped oscillation or a slower-decaying
@@ -5246,7 +5628,31 @@ function formatErrorDistributionReport(result) {
 // on average (the same test found near-zero or occasionally negative effect
 // for weak evidence, e.g. pure heavy-tailed-but-not-contaminated noise) —
 // so this is deliberately a high bar, not "any non-Gaussian flag".
-const ROBUST_REFIT_DELTA_BIC_THRESHOLD = 45;
+//
+// CHANGED to a flat 2 (was 14) for EVERY robust-refit gate below (polynomial, log-linear x3, multi-exponential,
+// proportional). The 45 / 95 / 145 / 110 / 70 / 70 values above and below were tuned for "among the cases
+// that fire, does the refit typically help" (conditional median), which rewards firing rarely. Re-tested on
+// what a user sees -- PREDICTION accuracy vs the true curve, on a 70% clean / 20% smooth heavy-tailed
+// (Laplace, t3, t5) / 10% outlier-contaminated mixture, n = 15..400 (error_dist_prediction_*_test.js,
+// error_dist_lowcutoff_heavytail_test.js): a lower cutoff gave lower prediction error in every family and
+// nearly every size (e.g. power gate at 60 rows: error x0.98 of plain OLS at 145 -> x0.15 at 20 -> x0.13 at
+// 14), with no harm on clean data at 14 and no harm on smooth heavy tails. Among 14 / 15 / 16, 14 was best in
+// every family (pooled MSE ~0.6% lower than 15, ~1.3% lower than 16, intervals exclude 0). Lower still (10)
+// was slightly better for most families but worse for proportional at mid sizes, so 14 is the flat
+// compromise. Real data (48 datasets, linear gate) is thin: few datasets get refit (14 flag non-Gaussian,
+// ~3 refit at this level) and held-out R² gains come mostly from one dataset ("Cash and Domestic Stock",
+// 0.37 -> 0.99); a seasonal dataset ("Average high and low temperature by day") is HURT by a robust refit
+// of a power / logarithmic fit (R² -0.28 -> -1.01 / -0.06 -> -0.38), a known cost of the lower cutoff.
+// The criterion itself (BIC vs AIC / AICc / log-likelihood) was also tested and made no difference once
+// cutoffs were matched. Old per-family values are kept in comments for reference.
+// FINAL RULE (by the space the residuals live in): fits whose residuals are in the log scale
+// (exponential, power, multi-exponential) use a flat 2; fits whose residuals are in raw y
+// (polynomial, proportional, logarithmic) use max(14, n/4). Raw-value fits at 20-30 rows paid ~6-7% on
+// "clean" (multiplicative-noise) data at a flat 2, with nearly the same mixture benefit at 14.
+const ROBUST_REFIT_FLAT_DELTA_BIC = 2;
+const ROBUST_REFIT_RAW_MIN_DELTA_BIC = 14;
+function robustRefitRawThreshold(n) { return Math.max(ROBUST_REFIT_RAW_MIN_DELTA_BIC, n / 4); }
+const ROBUST_REFIT_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // legacy name; polynomial gate now uses robustRefitRawThreshold(n)
 
 // Same idea, separately bootstrapped for the log-linear family
 // (exponential, power, logarithmic — see maybeRobustRefitLogLinear below).
@@ -5269,9 +5675,9 @@ const ROBUST_REFIT_DELTA_BIC_THRESHOLD = 45;
 // confirmed-safe tightened value, same placement logic as the polynomial
 // gate's 45 (between optimal 40 and safe-tightened 48-52).
 const ROBUST_REFIT_LOGLINEAR_THRESHOLDS = {
-  exponential: 95,   // optimal 80, confirmed-safe through 104
-  power: 145,        // optimal 130, confirmed-safe through 169
-  logarithmic: 110,  // optimal 100, but stays clear of the 130 breakdown point
+  exponential: ROBUST_REFIT_FLAT_DELTA_BIC,   // was 95 (optimal 80, confirmed-safe through 104)
+  power: ROBUST_REFIT_FLAT_DELTA_BIC,         // was 145 (optimal 130, confirmed-safe through 169)
+  logarithmic: ROBUST_REFIT_FLAT_DELTA_BIC,   // was 110 (optimal 100, but stays clear of the 130 breakdown point)
 };
 
 // IRLS (iteratively reweighted least squares) refit of a polynomial fit,
@@ -5328,7 +5734,7 @@ function maybeRobustRefit(fit, xs, ys, degree) {
   if (xs.length < 8) return { fit, switched: false };
   const residuals = xs.map((x, i) => ys[i] - fit.predict(x));
   const errDist = chooseErrorDistribution(residuals);
-  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < ROBUST_REFIT_DELTA_BIC_THRESHOLD) {
+  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < robustRefitRawThreshold(xs.length)) {
     return { fit, switched: false };
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
@@ -5337,7 +5743,7 @@ function maybeRobustRefit(fit, xs, ys, degree) {
   return {
     fit: refit,
     switched: true,
-    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${ROBUST_REFIT_DELTA_BIC_THRESHOLD}-point bootstrap-confirmed bar) — refit via ${method} instead of OLS`,
+    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${robustRefitRawThreshold(xs.length).toFixed(0)}-point bootstrap-confirmed bar) — refit via ${method} instead of OLS`,
   };
 }
 
@@ -5386,7 +5792,7 @@ const LOG_LINEAR_TRANSFORMS = {
 function maybeRobustRefitLogLinear(fit, xs, ys, kind) {
   if (xs.length < 8) return { fit, switched: false };
   const transform = LOG_LINEAR_TRANSFORMS[kind];
-  const threshold = ROBUST_REFIT_LOGLINEAR_THRESHOLDS[kind];
+  const threshold = kind === 'logarithmic' ? robustRefitRawThreshold(xs.length) : ROBUST_REFIT_LOGLINEAR_THRESHOLDS[kind];
   if (!transform || threshold === undefined) return { fit, switched: false };
   // Transformed-space residual: toY(y) - toY(predict(x)), the space the
   // underlying line fit (and hence any Gaussian/Laplace/Student-t
@@ -5425,7 +5831,7 @@ function maybeRobustRefitLogLinear(fit, xs, ys, kind) {
 // optimal ΔBIC=60 (95% CI 60-80), confirmed net-positive through +30%
 // (78). 70 sits between the optimum and that confirmed-safe range, same
 // placement logic as every other gate's threshold.
-const ROBUST_REFIT_MULTIEXP_DELTA_BIC_THRESHOLD = 70;
+const ROBUST_REFIT_MULTIEXP_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // was 70
 
 function fitRobustMultiLinear(X, y, distName, nu, iterations = 20) {
   // Cauchy IS a Student-t with 1 degree of freedom. chooseErrorDistribution can
@@ -5491,7 +5897,7 @@ function maybeRobustRefitMultiExponential(fit, X, y) {
 // optimal ΔBIC=60 (95% CI 26-130, wider than the other gates' but still
 // confirmed net-positive through +30%, 78). 70 sits between the optimum
 // and that confirmed-safe range, same placement logic as every other gate.
-const ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD = 70;
+const ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // was 70
 
 function fitRobustProportional(xs, ys, distName, nu, iterations = 20) {
   // Cauchy IS a Student-t with 1 degree of freedom. chooseErrorDistribution can
@@ -5532,7 +5938,7 @@ function maybeRobustRefitProportional(fit, xs, ys) {
   if (xs.length < 8) return { fit, switched: false };
   const residuals = xs.map((x, i) => ys[i] - fit.predict(x));
   const errDist = chooseErrorDistribution(residuals);
-  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD) {
+  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < robustRefitRawThreshold(xs.length)) {
     return { fit, switched: false };
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
@@ -5541,7 +5947,7 @@ function maybeRobustRefitProportional(fit, xs, ys) {
   return {
     fit: refit,
     switched: true,
-    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD}-point bar) — refit via ${method} instead of OLS`,
+    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${robustRefitRawThreshold(xs.length).toFixed(0)}-point bar) — refit via ${method} instead of OLS`,
   };
 }
 
@@ -6036,6 +6442,7 @@ function constrainedFit(fitFn, args, spec, { sequential = false } = {}) {
 }
 
 const SEQUENTIAL_FIT_NAME = /^fit(Persistence|AR\d|ARMA|ARIMA|SARIMA|Prophet)/;
+const CLAMP_ONLY_FIT_NAME = /^fit(ConnectDots|Loess|InterpolationAuto)$/;
 
 // A view of the library in which every single-X fit function (fitXxx,
 // runRegression) hands back constrained fits, and the robust-refit gates
@@ -6048,7 +6455,17 @@ function withBounds(lib, spec) {
   for (const name of Object.keys(lib)) {
     const f = lib[name];
     if (typeof f !== 'function') continue;
-    if (/^(fit|runRegression)/.test(name)) {
+    if (CLAMP_ONLY_FIT_NAME.test(name)) {
+      // Interpolation models: just cap the predictions at the bounds. The refit-with-
+      // anchor-points route below re-runs the whole fit (for Auto interpolation and
+      // LOESS that includes a cross-validation) on the data plus up to 100*n copies of
+      // each violated bound point -- took 7s at 30 rows and 34s at 120, i.e. hung the page.
+      view[name] = (...args) => {
+        if (!(isNumArray(args[0]) && isNumArray(args[1]) && args[0].length === args[1].length)) return f(...args);
+        assertBoundsFeasible(spec, boundsCheckPoints(spec, args[0]));
+        return applyBoundsToFit(f(...args), args[0], args[1], spec);
+      };
+    } else if (/^(fit|runRegression)/.test(name)) {
       const sequential = SEQUENTIAL_FIT_NAME.test(name);
       view[name] = (...args) => isNumArray(args[0]) && isNumArray(args[1]) && args[0].length === args[1].length
         ? constrainedFit(f, args, spec, { sequential })
@@ -6096,7 +6513,8 @@ const Regression = {
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
   fitPersistenceDrift, formatPersistenceDriftEquation,
-  fitAR1, formatAR1Equation,
+  fitAR1, formatAR1Equation, fitARX, formatARXEquation,
+  fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
   fitAR2, formatAR2Equation,
   fitARMA11, formatARMA11Equation,
   fitARIMA, formatARIMAEquation, fitARIMAAuto,
