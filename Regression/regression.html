@@ -1117,7 +1117,7 @@ function renderWithCI(baseText, ciJob, xs, ys) {
     const residuals = xs.map((x, i) => ys[i] - ciJob.predict(x));
     const dw = Regression.durbinWatsonTest(residuals);
     const wt = Regression.whiteTest(xs, residuals);
-    const gateFires = (dw && dw.pValue < 0.1) || (wt && wt.pValue < 0.1);
+    const gateFires = (dw && dw.pValue < Regression.GATE_P_VALUE) || (wt && wt.pValue < Regression.GATE_P_VALUE);
     if (!gateFires) {
       resultsEl.textContent = baseText + Regression.formatParameterCIs(ciJob.exactCi);
       return;
@@ -1515,9 +1515,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
     const dw = Regression.durbinWatsonTest(residuals);
     const wt = Regression.whiteTest(xs, residuals);
     if (!sw || !dw) return '';
-    const swFlag = sw.pValue < 0.1 ? '  <-- residuals may not be normal' : '';
-    const dwFlag = dw.pValue < 0.1 ? '  <-- residuals may be autocorrelated' : '';
-    const wtFlag = wt && wt.pValue < 0.1 ? '  <-- error size may change across x' : '';
+    const swFlag = sw.pValue < Regression.GATE_P_VALUE ? '  <-- residuals may not be normal' : '';
+    const dwFlag = dw.pValue < Regression.GATE_P_VALUE ? '  <-- residuals may be autocorrelated' : '';
+    const wtFlag = wt && wt.pValue < Regression.GATE_P_VALUE ? '  <-- error size may change across x' : '';
 
     // Shapiro-Wilk is correctly calibrated but genuinely more powerful with
     // more data (expected, not a bug — see the comment above
@@ -1534,7 +1534,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     const wtCrossLine = wt ? `\n      density-crossover: ${Regression.whiteLooksNonNull(wt.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.WHITE_P_STAR.toFixed(4)})` : '';
     const dwCrossLine = `\n      density-crossover: ${Regression.durbinWatsonLooksNonNull(dw.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.DW_P_STAR.toFixed(4)})`;
     const wtLine = wt ? `\n    White's test (H0: constant error variance):      LM=${wt.LM.toFixed(4)}  p=${wt.pValue.toFixed(4)}${wtFlag}${wtCrossLine}` : '';
-    const dwNote = dw.pValue < 0.1
+    const dwNote = dw.pValue < Regression.GATE_P_VALUE
       ? `\n      Note: a low Durbin-Watson p-value has two different possible causes, and this test\n` +
         `      can't tell them apart on its own: (1) the underlying data genuinely has serial\n` +
         `      dependence (a real process carrying state forward — a running balance, a physical\n` +
