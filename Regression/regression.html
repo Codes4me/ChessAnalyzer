@@ -37,6 +37,11 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <button id="parseBtn">Load data</button>
 </div>
 <div id="parseErrors"></div>
+<div class="row">
+  <label title="Load a CSV with one row per dataset: columns title (or id), modelType (a value from the Model type dropdown), degree, and optionally window (e.g. last 10, 8-13). Choosing a dataset then fills in its model, degree and fit rows; press Run to fit it. A window or a constant that is only written in the final_model text (e.g. 'linear on last 10 rows', 'constant = mean of last 20 rows') is read from that text.">Import model list (CSV):</label>
+  <input type="file" id="modelListInput" accept=".csv,.txt" title=" ">
+  <span id="modelListStatus" style="font-size:0.9em;"></span>
+</div>
 
 <div class="row" id="groupRow" style="display:none">
   <label>Dataset:</label>
@@ -94,6 +99,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
     <option value="auto">Auto (best by extrapolation check)</option>
     <option value="continuous">Polynomial (line or curve)</option>
     <option value="trend">Trend over time (X = row order)</option>
+    <option value="constant-stat">Constant: mean, median, last value or a fixed number</option>
     <option value="proportional">Proportional (no intercept): y = a*x</option>
     <option value="exponential">Exponential: y = a*e^(bx)</option>
     <option value="power">Power: y = a*x^b</option>
@@ -151,6 +157,20 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
     <option value="3">3 &mdash; two bends</option>
     <option value="4">4 &mdash; three bends</option>
   </select></span>
+  <span id="constStatGroup" style="display:none" title="The flat value to predict for every x. Combine with Fit rows for things like the mean of the last 20 rows.">
+    <label>Constant =</label>
+    <select id="constStat">
+      <option value="mean">mean</option>
+      <option value="median">median</option>
+      <option value="last">last value</option>
+      <option value="fixed">a fixed number</option>
+    </select>
+    <input type="number" id="constFixed" step="any" placeholder="number" style="width:90px; display:none">
+  </span>
+  <span id="windowGroup" title="Fit using only some of the rows, counted in the order the data was given: blank = all rows, 'last 10', 'first 20', or an inclusive range like '8-13'. The chart still shows every row; the fit, R² and Predict at X use only the rows in the window. (Not used by Auto or the multi-variable models.)">
+    <label>Fit rows:</label>
+    <input type="text" id="fitWindow" placeholder="all (e.g. last 10, 8-13)" style="width:150px">
+  </span>
   <span id="fullDataGroup" style="display:none" title="Unchecked (default): fit on the first 70% of rows and report R² on the held-out last 30%, same as backtest_models.js. Checked: fit on all the data instead, for the best possible equation with no held-out test.">
     <label><input type="checkbox" id="useFullDataChk" checked style="width:auto;margin-right:4px;">Use full dataset for the final model</label>
   </span>
@@ -198,6 +218,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   </span>
 
   <button id="runBtn">Run</button>
+  <span id="importedPickNote" style="margin-left:8px; font-size:0.9em;"></span>
 </div>
 
 <canvas id="chart" width="860" height="320" style="display:none"></canvas>
@@ -314,12 +335,60 @@ function populateColumns(group) {
 
 document.getElementById('groupSel').addEventListener('change', (e) => {
   populateColumns(groups[parseInt(e.target.value, 10)]);
+  applyImportedPick();
+});
+
+// ---- Model-list import ----
+// An imported CSV (see Regression.parseModelListCsv) maps each dataset's title to a model type,
+// degree, fit rows and constant. Picking a dataset fills those controls in; Run still fits it.
+let importedPicks = [];
+function normTitle(t) { return String(t || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+function importedPickFor(group, index) {
+  if (!importedPicks.length || !group) return null;
+  const t = normTitle(group.title);
+  return (t && importedPicks.find(p => p.title && normTitle(p.title) === t)) || importedPicks.find(p => !p.title && p.id === index) || null;
+}
+function applyImportedPick() {
+  const note = document.getElementById('importedPickNote');
+  note.textContent = '';
+  if (!importedPicks.length || !groups.length) return;
+  const idx = parseInt(document.getElementById('groupSel').value || 0, 10), p = importedPickFor(groups[idx], idx);
+  if (!p) { note.textContent = 'No imported pick for this dataset.'; return; }
+  const sel = document.getElementById('modelType');
+  if (!Array.from(sel.options).some(o => o.value === p.modelType)) { note.textContent = `Imported pick "${p.modelType}" is not one of this page's Model types.`; return; }
+  sel.value = p.modelType;
+  const degSel = document.getElementById('degreeSel');
+  degSel.value = p.degree !== null && Array.from(degSel.options).some(o => o.value === String(p.degree)) ? String(p.degree) : 'auto';
+  document.getElementById('fitWindow').value = p.window || '';
+  if (p.constant) {
+    document.getElementById('constStat').value = p.constant.stat;
+    if (p.constant.value !== null) document.getElementById('constFixed').value = p.constant.value;
+  }
+  updateDegreeVisibility();
+  note.textContent = `Imported pick applied: ${p.label || p.modelType}${p.source ? ' (' + p.source + ')' : ''}. Press Run.`;
+}
+document.getElementById('modelListInput').addEventListener('change', (e) => {
+  const file = e.target.files[0], status = document.getElementById('modelListStatus');
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      importedPicks = window.Regression.parseModelListCsv(reader.result);
+      const matched = groups.length ? groups.filter((g, i) => importedPickFor(g, i)).length : null;
+      status.textContent = `Imported ${importedPicks.length} picks` + (matched === null ? '. Load your data to use them.' : `; ${matched} of ${groups.length} loaded datasets have one.`);
+      applyImportedPick();
+    } catch (err) { importedPicks = []; status.textContent = 'Could not import: ' + err.message; }
+  };
+  reader.readAsText(file);
 });
 
 function updateDegreeVisibility() {
   const modelType = document.getElementById('modelType').value;
   const showDegree = modelType === 'continuous' || modelType === 'trend';
   document.getElementById('degreeGroup').style.display = showDegree ? 'inline' : 'none';
+  document.getElementById('constStatGroup').style.display = modelType === 'constant-stat' ? 'inline' : 'none';
+  document.getElementById('constFixed').style.display = (modelType === 'constant-stat' && document.getElementById('constStat').value === 'fixed') ? 'inline' : 'none';
+  document.getElementById('windowGroup').style.display = (modelType === 'auto' || modelType.startsWith('multi-')) ? 'none' : 'inline';
   document.getElementById('fullDataGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('gateTestGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('timeSeriesOnlyGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
@@ -341,6 +410,7 @@ function updateDegreeVisibility() {
 }
 document.getElementById('weightCol').addEventListener('change', updateDegreeVisibility);
 document.getElementById('modelType').addEventListener('change', updateDegreeVisibility);
+document.getElementById('constStat').addEventListener('change', updateDegreeVisibility);
 
 // Grey out the manual Bins field while Auto bins is checked -- it's
 // ignored either way, but this makes that visible instead of silent.
@@ -386,6 +456,7 @@ document.getElementById('parseBtn').addEventListener('click', () => {
     populateGroupSelect();
     populateColumns(groups[0]);
     document.getElementById('groupSel').selectedIndex = 0;
+    applyImportedPick();
 
     const summary = groups.map((g, i) => `${g.title || 'Dataset ' + (i+1)}: ${g.columns[0].length} rows, columns [${g.headers.join(', ')}]`).join('\n');
     document.getElementById('results').textContent = `Loaded ${groups.length} dataset(s):\n${summary}`;
@@ -1359,7 +1430,23 @@ document.getElementById('runBtn').addEventListener('click', () => {
     && (!useWeights || (Number.isFinite(weightColRaw[i]) && weightColRaw[i] > 0)));
   xs = xs.filter((_,i) => valid[i]);
   ys = ys.filter((_,i) => valid[i]);
-  const weights = useWeights ? weightColRaw.filter((_,i) => valid[i]).map(raw => weightFromRaw(raw, weightType)) : null;
+  let weights = useWeights ? weightColRaw.filter((_,i) => valid[i]).map(raw => weightFromRaw(raw, weightType)) : null;
+
+  // "Fit rows" window: fit (and score, and Predict-at-X) on only some of the rows, e.g. the last 10 or
+  // rows 8-13. The chart still draws every row. Not applied by Auto (which makes its own fit/check split).
+  let windowNote = '', drawXs = null, drawYs = null;
+  if (modelType !== 'auto') {
+    let win = null;
+    try { win = window.Regression.parseRowWindow(document.getElementById('fitWindow').value, xs.length); }
+    catch (e) { document.getElementById('results').textContent = titlePrefixEarly + 'Fit rows error: ' + e.message; return; }
+    if (win) {
+      const total = xs.length;
+      drawXs = xs; drawYs = ys;
+      xs = xs.slice(win.start - 1, win.end); ys = ys.slice(win.start - 1, win.end);
+      if (weights) weights = weights.slice(win.start - 1, win.end);
+      windowNote = `\n\n  Fit rows: ${win.start}-${win.end} of ${total} (${win.count} rows used; the other rows are shown on the chart but not used for the fit, the R² or Predict at X).`;
+    }
+  }
   const weightNote = useWeights ? `  (weighted by "${group.headers[weightColIdx]}" as ${weightType === 'error' ? 'measurement error' : 'sample size'})\n` : '';
 
   // Ordinal X: swap in each value's dense rank (one even step per distinct
@@ -1367,7 +1454,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
   // never the actual numeric gap between values — those gaps aren't
   // meaningful for a ranked/ordinal scale.
   const ordinalX = document.getElementById('ordinalXChk').checked;
-  if (ordinalX) xs = toRanks(xs);
+  if (ordinalX) { xs = toRanks(xs); drawXs = null; drawYs = null; }
 
   if (xs.length < 2) {
     document.getElementById('results').textContent = 'Not enough valid numeric rows to run a regression.';
@@ -1392,7 +1479,8 @@ document.getElementById('runBtn').addEventListener('click', () => {
     lastIntervalFitFn = null; lastIntervalBuilder = null; lastBoundsSpec = boundsSpec;
     document.getElementById('knnPredictRow').style.display = 'block';
     document.getElementById('knnPredictResult').textContent = '';
-    drawScatter(xs, ys, predictFn, logX, logY);
+    const useAll = drawXs && (!logX || drawXs.every(v => v > 0)) && (!logY || drawYs.every(v => v > 0));
+    drawScatter(useAll ? drawXs : xs, useAll ? drawYs : ys, predictFn, logX, logY);
   };
 
   // Residual diagnostics (Shapiro-Wilk normality + Durbin-Watson
@@ -1963,6 +2051,18 @@ document.getElementById('runBtn').addEventListener('click', () => {
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
+  } else if (modelType === 'constant-stat') {
+    try {
+      const stat = document.getElementById('constStat').value;
+      const fit = Regression.fitConstantStat(xs, ys, { stat, value: parseFloat(document.getElementById('constFixed').value) });
+      out = titlePrefix +
+            `Constant (flat prediction, not a curve fit)\n` +
+            `  ${Regression.formatConstantStatEquation(fit)}\n` +
+            `  R² (0 = as good as the mean of these rows; negative = worse): ${fit.r2.toFixed(4)}`;
+      plotScatter(fit.predict);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
   } else if (modelType === 'persistence') {
     try {
       const fit = Regression.fitPersistence(xs, ys);
@@ -2121,7 +2221,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix + 'Error: ' + e.message;
     }
   }
-  renderWithCI(out + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+  renderWithCI(out + windowNote + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
 });
 
 // Scrolling the mouse wheel over a focused number input normally nudges its

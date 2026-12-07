@@ -2696,6 +2696,107 @@ function fitPersistenceDrift(xs, ys) {
   return { type: 'persistence-drift', lastX, lastY, slope, r2: computeR2(xs, ys, predict), predict };
 }
 
+// ---- Constant by statistic ------------------------------------------------------------
+// "constant = mean / median / last value / a fixed number" -- the flat predictions an
+// analyst reaches for when there is no real trend. Combine with the page's "Fit rows"
+// window for "mean of the last 20 rows". r2 is against the mean (0 = as good as the mean).
+function fitConstantStat(xs, ys, { stat = 'mean', value = 0 } = {}) {
+  const n = ys.length;
+  if (n < 1) throw new Error('A constant fit needs at least 1 row.');
+  let c;
+  if (stat === 'mean') c = ys.reduce((a, v) => a + v, 0) / n;
+  else if (stat === 'median') { const s = [...ys].sort((a, b) => a - b), m = n >> 1; c = n % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  else if (stat === 'last') c = ys[n - 1];
+  else if (stat === 'fixed') { c = Number(value); if (!Number.isFinite(c)) throw new Error('Type the fixed number to predict.'); }
+  else throw new Error(`Unknown constant type "${stat}" (use mean, median, last or fixed).`);
+  const mean = ys.reduce((a, v) => a + v, 0) / n;
+  const sse = ys.reduce((a, v) => a + (v - c) ** 2, 0), sst = ys.reduce((a, v) => a + (v - mean) ** 2, 0);
+  const r2 = sst === 0 ? (sse === 0 ? 1 : 0) : 1 - sse / sst;
+  return { type: 'constant-stat', stat, c, n, r2, predict: () => c };
+}
+function formatConstantStatEquation(fit) {
+  const what = { mean: 'mean of the rows used', median: 'median of the rows used', last: 'last value', fixed: 'fixed number' }[fit.stat] || fit.stat;
+  return `y = ${fmtCoef(fit.c)}  (${what}, ${fit.n} row${fit.n === 1 ? '' : 's'}; held constant for every x)`;
+}
+
+// ---- Row window -------------------------------------------------------------------------
+// Which rows a fit may use: "" (all), "last 10", "first 20", or an inclusive 1-based range
+// "8-13" (also "8..13", "8:13", "8 to 13", "rows 8-13"). Rows are counted in the order the data
+// was given, after rows with missing values are dropped. Returns null (all rows) or
+// { start, end, count } (1-based, inclusive); throws a readable error on text it can't read.
+function parseRowWindow(text, n) {
+  const t = String(text === undefined || text === null ? '' : text).trim().toLowerCase();
+  if (!t) return null;
+  let m, start, end;
+  if ((m = t.match(/^last\s*(\d+)(?:\s*rows?)?$/))) { start = Math.max(1, n - Number(m[1]) + 1); end = n; }
+  else if ((m = t.match(/^first\s*(\d+)(?:\s*rows?)?$/))) { start = 1; end = Math.min(n, Number(m[1])); }
+  else if ((m = t.match(/^(?:rows?\s*)?(\d+)\s*(?:-|–|—|\.\.|:|to)\s*(\d+)$/))) { start = Number(m[1]); end = Math.min(n, Number(m[2])); }
+  else throw new Error(`Could not read the fit rows "${text}". Use "last 10", "first 20", or a range like "8-13".`);
+  if (!(start >= 1) || start > n) throw new Error(`Fit rows start at row ${start}, but there are only ${n} rows.`);
+  if (end < start) throw new Error(`Fit rows "${text}" end before they start.`);
+  return { start, end, count: end - start + 1 };
+}
+
+// ---- Model-list import (CSV) ------------------------------------------------------------
+// Reads a CSV with one row per dataset (columns: title, modelType, degree, and optionally
+// window, constant, final_model, final_source, id) and returns picks the page can apply:
+//   { id, title, modelType, degree|null, window, constant: {stat, value}|null, label, source }
+// A window ("last 10", "8-13") or a constant ("constant = mean of last 20 rows") that is only
+// described in the text of final_model (or opus_choice when final_model is empty) is picked up
+// from that text, and "quadratic ... " / "linear ..." / "cubic ..." text on a spline /
+// polynomial row means Polynomial with that degree (the dropdown cannot say "on the last 12 rows").
+function parseCsvText(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(c => c !== '')) rows.push(row); row = []; }
+    else cur += ch;
+  }
+  row.push(cur); if (row.some(c => c !== '')) rows.push(row);
+  return rows;
+}
+function parseModelListCsv(text) {
+  const rows = parseCsvText(String(text).replace(/^﻿/, ''));
+  if (rows.length < 2) throw new Error('The model list has no data rows.');
+  const head = rows[0].map(h => h.trim().toLowerCase()), col = name => head.indexOf(name.toLowerCase());
+  const iTitle = col('title'), iType = col('modelType'), iDeg = col('degree'), iWin = col('window'), iConst = col('constant'), iId = col('id'),
+    iLabel = col('final_model'), iAlt = col('opus_choice'), iSrc = col('final_source');
+  if (iType < 0) throw new Error('The model list needs a "modelType" column (the values from the Model type dropdown).');
+  if (iTitle < 0 && iId < 0) throw new Error('The model list needs a "title" or "id" column to say which dataset each row is for.');
+  const get = (r, i) => (i >= 0 && i < r.length ? r[i].trim() : '');
+  return rows.slice(1).map(r => {
+    let modelType = get(r, iType), degree = get(r, iDeg) === '' ? null : parseInt(get(r, iDeg), 10), windowText = get(r, iWin), constant = null;
+    if (get(r, iConst)) constant = parseConstantText(get(r, iConst));
+    const label = get(r, iLabel) || get(r, iAlt), low = label.toLowerCase();
+    if (!windowText) {
+      let m;
+      if ((m = low.match(/\blast\s+(\d+)\s+rows?\b/))) windowText = `last ${m[1]}`;
+      else if ((m = low.match(/\brows?\s+(\d+)\s*(?:-|–|to)\s*(\d+)/))) windowText = `${m[1]}-${m[2]}`;
+    }
+    const cm = low.match(/^constant\s*=\s*(.+)$/);
+    if (cm && !constant) { constant = parseConstantText(cm[1]); modelType = 'constant-stat'; }
+    else if (!cm && (modelType === 'spline' || modelType === 'continuous' || modelType === '')) {
+      const dm = low.match(/^(linear|quadratic|cubic|quartic)\b/);
+      if (dm) { modelType = 'continuous'; degree = { linear: 1, quadratic: 2, cubic: 3, quartic: 4 }[dm[1]]; }
+    }
+    if (modelType === 'constant-stat' && !constant) constant = { stat: 'mean', value: null };
+    const idRaw = get(r, iId);
+    return { id: idRaw === '' ? null : parseInt(idRaw, 10), title: get(r, iTitle), modelType, degree: Number.isFinite(degree) ? degree : null, window: windowText, constant, label, source: get(r, iSrc) };
+  }).filter(p => p.modelType);
+}
+function parseConstantText(txt) {
+  const t = String(txt).toLowerCase().trim();
+  if (/\bmedian\b/.test(t)) return { stat: 'median', value: null };
+  if (/\blast\s+value\b|\blast\b(?!\s+\d)/.test(t) && !/\bmean\b/.test(t)) return { stat: 'last', value: null };
+  if (/\bmean\b|\baverage\b/.test(t)) return { stat: 'mean', value: null };
+  const num = Number(t.split(/\s+/)[0]);
+  if (Number.isFinite(num)) return { stat: 'fixed', value: num };
+  return { stat: 'mean', value: null };
+}
+
 function formatPersistenceEquation(fit) {
   return `y = ${fmtCoef(fit.lastY)}  (last training value, held constant)`;
 }
@@ -6442,7 +6543,7 @@ function constrainedFit(fitFn, args, spec, { sequential = false } = {}) {
 }
 
 const SEQUENTIAL_FIT_NAME = /^fit(Persistence|AR\d|ARMA|ARIMA|SARIMA|Prophet)/;
-const CLAMP_ONLY_FIT_NAME = /^fit(ConnectDots|Loess|InterpolationAuto)$/;
+const CLAMP_ONLY_FIT_NAME = /^fit(ConnectDots|Loess|InterpolationAuto|ConstantStat)$/;
 
 // A view of the library in which every single-X fit function (fitXxx,
 // runRegression) hands back constrained fits, and the robust-refit gates
@@ -6512,6 +6613,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
+  fitConstantStat, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
