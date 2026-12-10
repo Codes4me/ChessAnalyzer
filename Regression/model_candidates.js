@@ -190,7 +190,12 @@ const CANDIDATES = [
   // cut that's unambiguously free, and this pool deliberately stops there
   // rather than extending further.
   { name: 'Theil-Sen (robust line)', params: 2, minFit: 2, fit: (xs, ys) => RegressionLib.fitTheilSen(xs, ys) },
-  { name: 'RANSAC (robust line)', params: 2, minFit: 3, fit: (xs, ys) => RegressionLib.fitRANSAC(xs, ys) },
+  // RANSAC (robust line) was removed from this pool (Dec 2026). Auto picked it
+  // on ~3% of datasets (3/87 old real, 7/260 newer cross-section and time-series
+  // tables), and dropping it changed mean held-out test R² by -0.000 (87 real),
+  // +0.001 (300 synthetic) and +0.003 (260 tables; one dataset drives that),
+  // all inside the noise. It stays available as a manual dropdown option and
+  // as RegressionLib.fitRANSAC. Theil-Sen already covers the robust-line role.
   // RANSAC (fixed 90%) and Least Median of Squares used to live here —
   // see the comment above CANDIDATES for why both were removed in the
   // same bootstrap-backed backward elimination pass.
