@@ -2,22 +2,53 @@
 // data ready for the regression program.
 //
 // Handles three input shapes:
-//   1. Desmos-style lists, e.g.  \left[1,2,3\right]  (one per line, first = X, second = Y, ...)
+//   1. Desmos-style lists, e.g.  \left[1,2,3\right]  (one per line, first = X, second = Y, ...),
+//      or the same with plain brackets: population = [1, 2, 3]
 //   2. A table with a header row: "time,value" then "1,10.2" etc. (comma, tab, or space separated)
 //   3. A table with no header row (falls back to generic names x1, x2, ...)
 
-// Desmos range shorthand, e.g. "16...75" meaning the whole sequence
-// 16,17,18,...,75 (counts down if the second number is smaller). Some
-// people write it as "16,...75" (comma right before the dots) — treat that
-// the same as "16...75" before matching.
+// Desmos range shorthand. Two forms:
+//   1. "16...75" (just start...end) meaning the whole integer sequence
+//      16,17,18,...,75 (counts down if the second number is smaller).
+//   2. "2026,2025.9167...1991.55" (start,secondTerm...end) where the GAP
+//      between the first two terms sets the step -- e.g. monthly dates
+//      counting down by 1/12 each time, not by 1. Some people write
+//      "16,...75" (comma right before the dots) for form 1 -- treated the
+//      same as "16...75" before matching.
+//
+// NUM below matches decimals, not just integers -- an earlier version
+// only matched \d+ (no decimal point), which on a form-2 range like
+// "2026,2025.9167...1991.55" grabbed just the digit runs touching "..."
+// (9167 and 1991, ignoring the decimal points entirely) and expanded THAT
+// as if it were its own integer range -- generating a 7000+ entry garbage
+// countdown from 9167 to 1991 spliced into the middle of real year data
+// (confirmed directly on a real "congress poll" dataset: 413 of its 415
+// X values came out as that corrupted countdown, with only the first two,
+// 2026 and 2025.9167, being the real years anyone entered).
 function expandRanges(listContent) {
   const normalized = listContent.replace(/,\s*\.\.\./g, '...');
-  return normalized.replace(/(-?\d+)\s*\.\.\.\s*(-?\d+)/g, (_, a, b) => {
-    const start = parseInt(a, 10);
-    const end = parseInt(b, 10);
-    const step = start <= end ? 1 : -1;
+  const NUM = '-?\\d+(?:\\.\\d+)?';
+  const rangeRe = new RegExp(`(?:(${NUM})\\s*,\\s*)?(${NUM})\\s*\\.\\.\\.\\s*(${NUM})`, 'g');
+  return normalized.replace(rangeRe, (fullMatch, startStr, secondStr, endStr) => {
+    const second = parseFloat(secondStr);
+    const end = parseFloat(endStr);
+    let start, step;
+    if (startStr !== undefined) {
+      // Form 2: the step is the gap between the first two terms, not
+      // always +/-1 -- a list can count by any amount.
+      start = parseFloat(startStr);
+      step = second - start;
+      if (step === 0) return fullMatch; // zero step can't be expanded -- leave the text as-is rather than loop forever
+    } else {
+      // Form 1: no second term to infer a step from, so this always meant
+      // plain +/-1 integer counting.
+      start = second;
+      step = start <= end ? 1 : -1;
+    }
+    const count = Math.round((end - start) / step);
+    if (!Number.isFinite(count) || count < 0 || count > 1000000) return fullMatch; // not a sane range -- leave it alone rather than generate something absurd
     const seq = [];
-    for (let v = start; step > 0 ? v <= end : v >= end; v += step) seq.push(v);
+    for (let i = 0; i <= count; i++) seq.push(start + i * step);
     return seq.join(',');
   });
 }
@@ -178,16 +209,29 @@ function applyListSuffix(nums, suffix, i, lists, labels) {
   return nums; // unrecognized suffix — leave the list as-is
 }
 
+// A plain-bracket list line, e.g. "population = [6000000, 5600000, ...]" or just
+// "[1, 2, 3]" -- same data as the Desmos \left[...\right] form, minus the LaTeX.
+// Matched only at the START of a line so a CSV row is never mistaken for one.
+const PLAIN_LIST_LINE = /^\s*(?:[A-Za-z_][\w]*\s*=\s*)?\[[^\]]*\]/;
+function isListLine(line) { return line.includes('\\left[') || PLAIN_LIST_LINE.test(line); }
+
 function parseDesmosLists(text) {
   // Capture an optional "name=" right before each list, e.g. "y_1=\left[...\right]"
   // or "x_{1}=\left[...\right]" — used to resolve count(y_1)-style references below.
-  const re = /(?:([a-zA-Z]_?\{?\d*\}?)\s*=\s*)?\\left\[([^\]]*)\\right\]/g;
+  // Text with no \left[ lists at all falls back to plain [ ... ] lists (see
+  // PLAIN_LIST_LINE). Plain names like "population" or "year" are NOT kept as
+  // labels unless they look like x/y/x_1 -- a name that merely starts with "y"
+  // (year, yield) must not be mistaken for the Y list; position decides then.
+  const plain = !text.includes('\\left[');
+  const re = plain
+    ? /(?:^|\n)[ \t]*(?:([A-Za-z_]\w*)\s*=\s*)?\[([^\]]*)\]/g
+    : /(?:([a-zA-Z]_?\{?\d*\}?)\s*=\s*)?\\left\[([^\]]*)\\right\]/g;
   const rawContents = [];
   const labels = [];
   const suffixes = [];
   let m;
   while ((m = re.exec(text)) !== null) {
-    labels.push(m[1] || null);
+    labels.push(m[1] && (!plain || /^[xy]_?\{?\d*\}?$/i.test(m[1])) ? m[1] : null);
     rawContents.push(m[2]);
     suffixes.push(text.slice(re.lastIndex).split('\n')[0]);
   }
@@ -296,12 +340,12 @@ function extractTitle(block) {
   const lines = block.split(/\r?\n/);
   if (lines.length < 2) return { title: null, body: block };
   const first = lines[0].trim();
-  if (!first || first.includes('\\left[')) return { title: null, body: block };
+  if (!first || isListLine(first)) return { title: null, body: block };
 
   const nextLine = lines.slice(1).find(l => l.trim().length);
   if (!nextLine) return { title: null, body: block };
 
-  if (nextLine.includes('\\left[')) {
+  if (isListLine(nextLine)) {
     return { title: first, body: lines.slice(1).join('\n') };
   }
 
@@ -343,7 +387,7 @@ function parseInput(rawBlock) {
   const table = parseTable(text);
   if (table) return { ...table, source: 'table', title };
 
-  throw new Error('Could not recognize the data format. Expected a CSV/table or Desmos-style \\left[...\\right] lists.');
+  throw new Error('Could not recognize the data format. Expected a CSV/table, Desmos-style \\left[...\\right] lists, or plain name = [...] lists.');
 }
 
 // A file can hold several unrelated groups of lists, separated by one or
