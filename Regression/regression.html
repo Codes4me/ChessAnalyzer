@@ -97,6 +97,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <label>Model type:</label>
   <select id="modelType">
     <option value="auto">Auto (best by extrapolation check)</option>
+    <option value="auto-switch">Auto switch (interpolate inside the data, blend into extrapolation past it, c=13)</option>
     <option value="continuous">Polynomial (line or curve)</option>
     <option value="trend">Trend over time (X = row order)</option>
     <option value="constant-stat">Constant: mean, median, last value or a fixed number</option>
@@ -247,7 +248,7 @@ let groups = [];
 // the whole fit. Set inside the run handler once xs/ys/predict are final.
 let lastPredictFn = null, lastFitXs = null, lastFitYs = null, lastFitOrdinal = false, lastFitIsInterpolator = false;
 // Interpolation models: predict-at-X uses a cross-validated prediction interval, rebuilt lazily from this fit function.
-let lastIntervalFitFn = null, lastIntervalBuilder = null, lastBoundsSpec = null;
+let lastIntervalFitFn = null, lastIntervalBuilder = null, lastBoundsSpec = null, lastSwitchFit = null;
 
 // 1-based "dense" rank of each value: equal values share a rank, and each
 // distinct value is exactly one step above the one before it —
@@ -1476,7 +1477,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
   const logNoteText = logNotes.length ? '\n' + logNotes.join('\n') : '';
   const plotScatter = (predictFn) => {
     lastPredictFn = predictFn; lastFitXs = xs; lastFitYs = ys; lastFitOrdinal = ordinalX; lastFitIsInterpolator = false;
-    lastIntervalFitFn = null; lastIntervalBuilder = null; lastBoundsSpec = boundsSpec;
+    lastIntervalFitFn = null; lastIntervalBuilder = null; lastBoundsSpec = boundsSpec; lastSwitchFit = null;
     document.getElementById('knnPredictRow').style.display = 'block';
     document.getElementById('knnPredictResult').textContent = '';
     const useAll = drawXs && (!logX || drawXs.every(v => v > 0)) && (!logY || drawYs.every(v => v > 0));
@@ -1508,7 +1509,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     // their residuals on the training rows are ~0 by construction and every
     // test below would be meaningless; their honest quality number is the
     // cross-validated R² shown in the fit summary instead.
-    if (modelType === 'connect-dots' || modelType === 'interp-auto') return '';
+    if (modelType === 'connect-dots' || modelType === 'interp-auto' || modelType === 'auto-switch') return '';
     if (modelType === 'discrete' || !lastPredictFn || xs.length < 8) return '';
     const residuals = xs.map((x, i) => ys[i] - lastPredictFn(x));
     const sw = Regression.shapiroWilkTest(residuals);
@@ -1778,6 +1779,26 @@ document.getElementById('runBtn').addEventListener('click', () => {
       // same answer. Everything else still falls back to bootstrap.
       ciJob = { fitFn: (rxs, rys) => selection.candidate.fit(rxs, rys), predict: finalFit.predict, exactCi: finalFit.ci, opts: ciOptionsFor(finalFit) };
       plotScatter(finalFit.predict);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
+  } else if (modelType === 'auto-switch') {
+    try {
+      const candidatePool = boundsSpec
+        ? ModelCandidates.CANDIDATES.map(c => ({ ...c, fit: (fxs, fys) => Regression.constrainedFit((a, b) => c.fit(a, b), [fxs, fys], boundsSpec, { sequential: /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name) }) }))
+        : ModelCandidates.CANDIDATES;
+      const fit = ModelCandidates.fitInterpExtrapSwitch(xs, ys, { candidatePool, interpFit: (a, b) => Regression.fitInterpolationAuto(a, b) });
+      out = titlePrefix +
+            `Auto switch (c=${fit.c})\n` +
+            `  Inside the data: ${fit.interp.chosen} (Auto interpolation)\n` +
+            (fit.extrap
+              ? `  Past the data: ${fit.extrapName} (Auto extrapolation), y = ${formatFitEquation(fit.extrap)}\n` +
+                `  Past the data the two are blended: extrapolation's share grows steadily from 0 at the last point to 100% at x = ${Regression.fmtCoef(fit.hi)} (and at x = ${Regression.fmtCoef(fit.lo)} before the first), ${2 * fit.c} average point spacings out.`
+              : `  No extrapolation model could be fit, so interpolation is used everywhere.`);
+      plotScatter(fit.predict);
+      lastFitIsInterpolator = true;
+      lastSwitchFit = fit;
+      lastIntervalFitFn = (a, b) => window.Regression.fitInterpolationAuto(a, b);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
@@ -2240,6 +2261,14 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
   if (!lastPredictFn || !lastFitXs) { resultEl.textContent = 'Run a fit first.'; return; }
   if (lastFitOrdinal) { resultEl.textContent = 'Predict at X isn\'t supported for an ordinal X fit — a new raw X value has no well-defined rank among the training data. Uncheck "X is ordinal" to use this.'; return; }
   const queryX = parseFloat(document.getElementById('knnPredictX').value);
+  // Auto switch past the data: the interpolation interval doesn't apply once extrapolation is mixed in.
+  const share = lastSwitchFit && Number.isFinite(queryX) ? lastSwitchFit.extrapShare(queryX) : 0;
+  if (share > 0) {
+    const from = share >= 1 ? `From ${lastSwitchFit.extrapName}, the extrapolation pick.`
+      : `Blend: ${Math.round(100 * share)}% ${lastSwitchFit.extrapName} (extrapolation), ${100 - Math.round(100 * share)}% interpolation.`;
+    resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(${from} No prediction interval past the data.)`;
+    return;
+  }
   const K = parseInt(document.getElementById('knnK').value, 10);
   const rate = parseFloat(document.getElementById('knnRate').value);
   if (!Number.isFinite(queryX)) { resultEl.textContent = 'Enter a valid X value.'; return; }

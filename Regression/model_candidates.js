@@ -948,7 +948,49 @@ function selectByInterleavedCV(xs, ys, {
   };
 }
 
-const ModelCandidates = { CANDIDATES, selectByExtrapolation, selectByWalkForward, selectByInterleavedCV };
+// Auto switch: Auto interpolation inside the data, then a straight-line blend into
+// the Auto extrapolation pick, reaching it fully 2c average point spacings past
+// either end (spacing = x range / number of points; half and half at c spacings).
+// Backtested on forecasts past the LAST x only; using it before the first x is an
+// assumption. c=13 was chosen on the synthetic generator (best hard cutoff about 16);
+// the real corpus could not tell values of c apart. The 0-to-2c blend beat a hard
+// jump at c and the other joins tried (clearly on synthetic data, not on real).
+function fitInterpExtrapSwitch(xs, ys, { c = 13, candidatePool = CANDIDATES, interpFit = RegressionLib.fitInterpolationAuto } = {}) {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
+  const n = sx.length;
+  const interp = interpFit(sx, sy);
+  // Same retry as Auto-selection: a pick can win its check split and still fail on all rows.
+  const excluded = [];
+  let extrap = null, extrapName = null;
+  while (excluded.length < candidatePool.length) {
+    const pool = candidatePool.filter(k => !excluded.includes(k.name));
+    let selection;
+    try { selection = selectByExtrapolation(sx, sy, { candidatePool: pool }); } catch (e) { break; }
+    try { extrap = selection.candidate.fit(sx, sy); extrapName = selection.name; break; }
+    catch (e) { excluded.push(selection.candidate.name); }
+  }
+  const spacing = (sx[n - 1] - sx[0]) / n;
+  const lo = sx[0] - 2 * c * spacing, hi = sx[n - 1] + 2 * c * spacing; // outside these it is all extrapolation
+  // Share of the prediction that comes from the extrapolation model (0 inside the data, 1 from lo/hi out).
+  // A model with no value out there (e.g. logarithmic at x <= 0) gets no share.
+  const extrapShare = x => {
+    const past = Math.max(sx[0] - x, x - sx[n - 1], 0);
+    if (extrap === null || past === 0 || !Number.isFinite(extrap.predict(x))) return 0;
+    return spacing > 0 ? Math.min(1, past / (2 * c * spacing)) : 1;
+  };
+  const predict = (x, knownPrevY) => {
+    const w = extrapShare(x);
+    if (w === 0) return interp.predict(x, knownPrevY);
+    const e = extrap.predict(x, knownPrevY);
+    if (w === 1) return e;
+    const i = interp.predict(x, knownPrevY);
+    return Number.isFinite(i) ? (1 - w) * i + w * e : e;
+  };
+  return { type: 'interp-extrap-switch', c, lo, hi, interp, extrap, extrapName, extrapShare, predict };
+}
+
+const ModelCandidates = { CANDIDATES, selectByExtrapolation, selectByWalkForward, selectByInterleavedCV, fitInterpExtrapSwitch };
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = ModelCandidates;
 } else {
