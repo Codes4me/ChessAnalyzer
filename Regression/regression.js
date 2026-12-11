@@ -439,7 +439,7 @@ function studentTInverseCDF(p, df) {
 // approximation otherwise. Unlike bootstrapParameterCI, this is a single
 // matrix inversion — no resampling, no iteration count to tune, and it's
 // deterministic (no seed).
-function olsParameterCI(A, ssRes, n, coeffs, confidence = 0.95) {
+function olsParameterCI(A, ssRes, n, coeffs, confidence = 0.95, T = null) {
   const p = A.length;
   const df = n - p;
   // Need at least 1 residual degree of freedom for a residual variance to
@@ -447,7 +447,10 @@ function olsParameterCI(A, ssRes, n, coeffs, confidence = 0.95) {
   // nothing left over to estimate uncertainty from.
   if (df < 1) return null;
   const s2 = Math.max(0, ssRes) / df;
-  const Ainv = invertMatrix(A);
+  let Ainv = invertMatrix(A);
+  // T (optional): the fit was solved in a different basis (see fitPolynomial's X shift). Coefficients in the
+  // reported basis are T * (solved coefficients), so their covariance is T * cov * T^T.
+  if (T) Ainv = T.map(ti => T.map(tj => { let sum = 0; for (let k = 0; k < p; k++) for (let l = 0; l < p; l++) sum += ti[k] * Ainv[k][l] * tj[l]; return sum; }));
   const tCritical = studentTInverseCDF(1 - (1 - confidence) / 2, df);
   const coeffs_ = coeffs.map((c, j) => {
     const se = Math.sqrt(Math.max(0, s2 * Ainv[j][j]));
@@ -513,26 +516,45 @@ function overallFTest(ys, predictedYs, p, weights = null) {
 // weight = n) or measurement error (weight = 1/error^2, the standard
 // inverse-variance convention — a point with twice the uncertainty gets a
 // quarter the say).
+// When X sits far from zero compared with its own spread (years like 2020, timestamps like 1.7e9), the powers
+// x^0..x^(2*degree) differ by dozens of orders of magnitude and the normal equations lose most or all of their
+// digits -- e.g. a plain line through X = 1.7e9 + 1..60 came out 80% of the data's spread off. Solving in
+// x - mean(x) is the same least-squares fit with none of that. The shift only engages when |mean| exceeds
+// POLY_SHIFT_RATIO x the X range, so ordinary data takes exactly the old path, bit for bit. The coefficients
+// and their intervals are still REPORTED for plain x (converted back below), since many callers read them.
+const POLY_SHIFT_RATIO = 10;
 function fitPolynomial(xs, ys, degree, weights = null) {
   const n = xs.length;
   const w = weights || new Array(n).fill(1);
   const terms = degree + 1;
+  let xMin = Infinity, xMax = -Infinity, xSum = 0;
+  for (let i = 0; i < n; i++) { if (xs[i] < xMin) xMin = xs[i]; if (xs[i] > xMax) xMax = xs[i]; xSum += xs[i]; }
+  const shift = (xMax > xMin && Math.abs(xSum / n) > POLY_SHIFT_RATIO * (xMax - xMin)) ? xSum / n : 0;
 
   const A = Array.from({ length: terms }, () => new Array(terms).fill(0));
   const b = new Array(terms).fill(0);
 
   for (let i = 0; i < n; i++) {
     const powers = [1];
-    for (let p = 1; p <= degree * 2; p++) powers.push(powers[p - 1] * xs[i]);
+    for (let p = 1; p <= degree * 2; p++) powers.push(powers[p - 1] * (xs[i] - shift));
     for (let r = 0; r < terms; r++) {
       for (let c = 0; c < terms; c++) A[r][c] += w[i] * powers[r + c];
       b[r] += w[i] * powers[r] * ys[i];
     }
   }
 
-  const coeffs = solveLinearSystem(A, b);
+  const solved = solveLinearSystem(A, b);
+  // Back to plain-x coefficients: c_j = sum_k solved_k * C(k,j) * (-shift)^(k-j)  (T below is that linear map).
+  let T = null, coeffs = solved;
+  if (shift !== 0) {
+    const binom = (k, j) => { let r = 1; for (let t = 1; t <= j; t++) r = r * (k - t + 1) / t; return r; };
+    T = Array.from({ length: terms }, (_, j) => Array.from({ length: terms }, (_, k) => (k >= j ? binom(k, j) * Math.pow(-shift, k - j) : 0)));
+    coeffs = T.map(row => row.reduce((sum, t, k) => sum + t * solved[k], 0));
+  }
 
-  const predict = x => coeffs.reduce((sum, c, p) => sum + c * Math.pow(x, p), 0);
+  const predict = shift === 0
+    ? x => coeffs.reduce((sum, c, p) => sum + c * Math.pow(x, p), 0)
+    : x => solved.reduce((sum, c, p) => sum + c * Math.pow(x - shift, p), 0);
 
   const r2 = computeR2Weighted(xs, ys, predict, w);
   let ssRes = 0;
@@ -544,7 +566,7 @@ function fitPolynomial(xs, ys, degree, weights = null) {
   // same formula (s^2 = weighted ssRes / df, Var(coeffs) = s^2 * A^-1) is
   // the standard WLS parameter covariance whenever weights are proportional
   // to 1/variance, so nothing in olsParameterCI itself needs to change.
-  const ci = olsParameterCI(A, ssRes, n, coeffs);
+  const ci = olsParameterCI(A, ssRes, n, coeffs, 0.95, T);
 
   return { degree, coeffs, r2, predict, ci };
 }
@@ -1441,7 +1463,12 @@ function fitExponential(xs, ys, weights = null) {
   for (let i = 0; i < n; i++) { const e = eOf(bestB, i); sy += w[i] * e * ys[i]; ss += w[i] * e * e; }
   const aN = sy / ss;
   const a = aN * Math.exp(-bestB * xm / xr), b = bestB / xr;
-  const predict = x => a * Math.exp(b * x);
+  // a = aN * exp(-b * mean(x)) underflows to exactly 0 once |b * x| passes ~700 (X in the hundred-thousands or
+  // timestamps), which turned every prediction into NaN. Past a safe margin, evaluate in the shifted form
+  // instead -- the same curve. Below it the original formula is kept, so ordinary data is unchanged bit for bit.
+  const xAbsMax = Math.max(Math.abs(Math.min(...xs)), Math.abs(Math.max(...xs)));
+  const aUsable = Number.isFinite(a) && a > 0 && Math.abs(b) * xAbsMax < 300;
+  const predict = aUsable ? (x => a * Math.exp(b * x)) : (x => aN * Math.exp(bestB * (x - xm) / xr));
 
   // Multiplicative-errors rule: slope g of ln(residual^2) on ln(curve), halved,
   // must exceed 0.4 and be more than 2 standard errors above 0 (needs 8+
@@ -2981,6 +3008,16 @@ function formatPersistenceDriftEquation(fit) {
 // best median found in this whole investigation (0.9259, vs 0.8827 without
 // AR(1) at all) with a healthy, stable average (~0.455); higher values
 // (1.8-4) are safe but give up some of that gain.
+// The time-series models forecast past their data by repeating a one-step
+// forecast once per row between the last training row and the asked-for X.
+// That loop used to run for ((x - lastX) / avgStep) steps with no limit, so a
+// huge "Predict at X" (1e9, 1e300...) hung the page. Past this many steps the
+// forecast has settled into a straight line (a fixed change per step: flat for
+// a mean-reverting model, a constant drift for a differenced one), so the
+// recursion stops here and that line is continued instead. Identical output
+// for every X within MAX_RECURSION_STEPS rows of the data.
+const MAX_RECURSION_STEPS = 20000;
+
 function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
   const n = xs.length;
   if (n < 3) throw new Error('Need at least 3 data points for an AR(1) fit.');
@@ -3091,12 +3128,14 @@ function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
     // then the next x jumps straight to the next step's y with no
     // transition.
     const rawSteps = (x - lastX) / avgStep;
+    if (!Number.isFinite(rawSteps)) return NaN;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
+    const run = Math.min(stepsLo, MAX_RECURSION_STEPS);
     let yLo = lastY;
-    for (let s = 0; s < stepsLo; s++) yLo = clampForecast(c + phi * yLo);
+    for (let s = 0; s < run; s++) yLo = clampForecast(c + phi * yLo);
     const yHi = clampForecast(c + phi * yLo);
     const frac = rawSteps - stepsLo;
-    return clampForecast(yLo + frac * (yHi - yLo));
+    return clampForecast(yLo + (stepsLo - run + frac) * (yHi - yLo));
   };
 
   // FIT r2 is measured on the one-step-ahead relationship (y_now vs.
@@ -3557,18 +3596,19 @@ function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
     // instead of snapping each x to its nearest whole step (same staircase
     // bug and fix as fitAR1).
     const rawSteps = (x - lastX) / avgStep;
+    if (!Number.isFinite(rawSteps)) return NaN;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
-    const stepsHi = stepsLo + 1;
+    const run = Math.min(stepsLo, MAX_RECURSION_STEPS);
     let y2 = prevY, y1 = lastY;
     let yAtLo = lastY; // step 0 is just the real last training value, before any recursion
-    for (let s = 0; s < stepsHi; s++) {
+    for (let s = 0; s < run + 1; s++) {
       const next = c + phi1 * y1 + phi2 * y2;
       y2 = y1; y1 = next;
-      if (s === stepsLo - 1) yAtLo = next; // captures the forecast AT step stepsLo, if stepsLo >= 1
+      if (s === run - 1) yAtLo = next; // captures the forecast AT step run, if run >= 1
     }
     const yAtHi = y1;
     const frac = rawSteps - stepsLo;
-    return yAtLo + frac * (yAtHi - yAtLo);
+    return yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo);
   };
 
   const oneStepPredict = yLag1.map((v, i) => c + phi1 * v + phi2 * yLag2[i]);
@@ -3674,18 +3714,19 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
     // instead of snapping each x to its nearest whole step (same staircase
     // bug and fix as fitAR1).
     const rawSteps = (x - lastX) / avgStep;
+    if (!Number.isFinite(rawSteps)) return NaN;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
-    const stepsHi = stepsLo + 1;
+    const run = Math.min(stepsLo, MAX_RECURSION_STEPS);
     let y = lastY, e = lastE;
     let yAtLo = lastY;
-    for (let s = 0; s < stepsHi; s++) {
+    for (let s = 0; s < run + 1; s++) {
       y = c + phi * y + theta * e;
       e = 0;
-      if (s === stepsLo - 1) yAtLo = y;
+      if (s === run - 1) yAtLo = y;
     }
     const yAtHi = y;
     const frac = rawSteps - stepsLo;
-    return yAtLo + frac * (yAtHi - yAtLo);
+    return yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo);
   };
 
   const oneStepPredict = X.map(row => c + phi * row[0] + theta * row[1]);
@@ -3961,13 +4002,14 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     // forecasts, instead of snapping each x to its NEAREST whole step
     // (same staircase bug and same fix as fitAR1's chart curve).
     const rawSteps = (x - lastX) / avgStep;
+    if (!Number.isFinite(rawSteps)) return NaN;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
-    const stepsHi = stepsLo + 1;
-    const levelForecasts = levelForecastsUpTo(stepsHi);
-    const yLo = stepsLo === 0 ? ys[n - 1] : levelForecasts[stepsLo - 1];
-    const yHi = levelForecasts[stepsHi - 1];
+    const run = Math.min(stepsLo, MAX_RECURSION_STEPS);
+    const levelForecasts = levelForecastsUpTo(run + 1);
+    const yLo = run === 0 ? ys[n - 1] : levelForecasts[run - 1];
+    const yHi = levelForecasts[run];
     const frac = rawSteps - stepsLo;
-    return clampForecast(yLo + frac * (yHi - yLo));
+    return clampForecast(yLo + (stepsLo - run + frac) * (yHi - yLo));
   };
 
   return { type: `ARIMA(${p},${d},${q})`, p, d, q, phis, thetas, c, r2, predict };
@@ -4260,13 +4302,30 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
       return oneStepFittedForChart[n - 1];
     }
     const rawSteps = (x - lastX) / avgStep;
+    if (!Number.isFinite(rawSteps)) return NaN;
     const stepsLo = Math.max(0, Math.floor(rawSteps));
-    const stepsHi = stepsLo + 1;
-    const baseForecasts = baseForecastsUpTo(stepsHi);
+    const run = Math.min(stepsLo, MAX_RECURSION_STEPS);
+    const baseForecasts = baseForecastsUpTo(run + 1);
     const exogNow = exogAt(futureExogRow || lastExogRow);
-    const yLo = stepsLo === 0 ? ys[n - 1] : baseForecasts[stepsLo - 1] + exogNow;
-    const yHi = baseForecasts[stepsHi - 1] + exogNow;
     const frac = rawSteps - stepsLo;
+    if (stepsLo > run) {
+      // Past the cap the transient has died out: the forecast is a repeating seasonal pattern riding on a
+      // trend that is either straight (one level of differencing) or steadily curving (two). A straight
+      // line from one step would be wrong either way, so continue the pattern exactly: take the forecast
+      // from the same point in the cycle within the last season(s) before the cap, then add the per-season
+      // change plus its steady speed-up (Newton forward differences, which are exact for a quadratic trend).
+      const period = Math.max(1, Math.min(s || 1, Math.floor(run / 2)));
+      const at = (m) => {
+        const k = Math.ceil((m - run) / period), m0 = m - period * k;      // m0 in (run - period, run]
+        const c0 = baseForecasts[m0 - 1], c1 = baseForecasts[m0 - 1 - period], c2 = baseForecasts[m0 - 1 - 2 * period];
+        const d1 = c0 - c1, d2 = d1 - (c1 - c2);
+        return c0 + k * d1 + (k * (k + 1) / 2) * d2 + exogNow;
+      };
+      const yLoFar = at(stepsLo), yHiFar = at(stepsLo + 1);
+      return yLoFar + frac * (yHiFar - yLoFar);
+    }
+    const yLo = run === 0 ? ys[n - 1] : baseForecasts[run - 1] + exogNow;
+    const yHi = baseForecasts[run] + exogNow;
     return yLo + frac * (yHi - yLo);
   };
 
