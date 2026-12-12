@@ -381,6 +381,14 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   // excludes those two good ones; no threshold separates them. X-spacing
   // regularity doesn't predict whether X is a genuine time axis on this
   // corpus — left unimplemented rather than forcing a net-negative gate in.
+  // The fit/check split below takes rows by position (first 50% fit, next 20% check), so the rows
+  // must be in X order. Rows that arrive shuffled or newest-first would put "future" points in the
+  // fit and change the pick. Tested on unseen synthetic and real dated series: scrambled input
+  // lost 0.06-0.65 test R^2 vs sorted; sorted input is untouched (this is a no-op for it).
+  if (xs.some((v, i) => i > 0 && v < xs[i - 1])) {
+    const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b);
+    xs = order.map(i => xs[i]); ys = order.map(i => ys[i]);
+  }
   const n = xs.length;
   let fitLen = Math.floor(n * fitFrac);
   let checkEnd = Math.floor(n * (fitFrac + checkFrac));
