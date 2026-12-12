@@ -444,7 +444,7 @@ function parseGroups(rawText) {
   return { groups, errors };
 }
 
-const DataParser = { parseInput, parseGroups };
+const DataParser = { parseInput, parseGroups, parseDateToDays };
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = DataParser;
 } else {

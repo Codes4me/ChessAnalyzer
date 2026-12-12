@@ -226,7 +226,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
 
 <div class="row" id="knnPredictRow" style="display:none">
   <label title="Uses the fit you just ran, plus the K nearest training points' residuals (weighted by distance) to estimate a spread for this one new point — different from the confidence interval above, which describes uncertainty in the fit line itself, not in a single new prediction.">Predict at X:</label>
-  <input type="number" id="knnPredictX" style="width:100px">
+  <input type="text" inputmode="decimal" id="knnPredictX" style="width:120px" placeholder="number or date">
   <label>K:</label>
   <input type="number" id="knnK" value="12" min="2" max="50" style="width:55px">
   <label>distance decay rate:</label>
@@ -246,6 +246,7 @@ let groups = [];
 // State from the most recent fit, kept around so the "Predict at X" button
 // (a separate control from the main Run button) can use it without re-running
 // the whole fit. Set inside the run handler once xs/ys/predict are final.
+let lastXDateOrigin = null; // set when the X column is a date column (days since this day); lets Predict at X take a date
 let lastPredictFn = null, lastFitXs = null, lastFitYs = null, lastFitOrdinal = false, lastFitIsInterpolator = false;
 // Interpolation models: predict-at-X uses a cross-validated prediction interval, rebuilt lazily from this fit function.
 let lastIntervalFitFn = null, lastIntervalBuilder = null, lastBoundsSpec = null, lastSwitchFit = null;
@@ -1477,6 +1478,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
   const logNoteText = logNotes.length ? '\n' + logNotes.join('\n') : '';
   const plotScatter = (predictFn) => {
     lastPredictFn = predictFn; lastFitXs = xs; lastFitYs = ys; lastFitOrdinal = ordinalX; lastFitIsInterpolator = false;
+    { const dm = /\(days since (\d{4}-\d{2}-\d{2})\)\s*$/.exec((group.headers && group.headers[xi]) || ''); lastXDateOrigin = dm ? window.DataParser.parseDateToDays(dm[1]) : null; }
     lastIntervalFitFn = null; lastIntervalBuilder = null; lastBoundsSpec = boundsSpec; lastSwitchFit = null;
     document.getElementById('knnPredictRow').style.display = 'block';
     document.getElementById('knnPredictResult').textContent = '';
@@ -2260,13 +2262,22 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
   const resultEl = document.getElementById('knnPredictResult');
   if (!lastPredictFn || !lastFitXs) { resultEl.textContent = 'Run a fit first.'; return; }
   if (lastFitOrdinal) { resultEl.textContent = 'Predict at X isn\'t supported for an ordinal X fit — a new raw X value has no well-defined rank among the training data. Uncheck "X is ordinal" to use this.'; return; }
-  const queryX = parseFloat(document.getElementById('knnPredictX').value);
+  // A number is used as is. A year-first date (2020-05-31, 2020-05-31 14:30) works when X is a date column.
+  const rawQuery = document.getElementById('knnPredictX').value.trim();
+  let queryX = rawQuery === '' ? NaN : Number(rawQuery), xLabel = null;
+  if (!Number.isFinite(queryX) && rawQuery !== '') {
+    const days = window.DataParser.parseDateToDays(rawQuery);
+    if (!Number.isFinite(days)) { resultEl.textContent = 'Enter a number, or a date like 2020-05-31 (year first).'; return; }
+    if (lastXDateOrigin === null) { resultEl.textContent = 'X isn\'t a date column, so a date can\'t be used here. Enter a number.'; return; }
+    queryX = days - lastXDateOrigin;
+    xLabel = `${rawQuery} (day ${Number(queryX.toFixed(4))})`;
+  }
   // Auto switch past the data: the interpolation interval doesn't apply once extrapolation is mixed in.
   const share = lastSwitchFit && Number.isFinite(queryX) ? lastSwitchFit.extrapShare(queryX) : 0;
   if (share > 0) {
     const from = share >= 1 ? `From ${lastSwitchFit.extrapName}, the extrapolation pick.`
       : `Blend: ${Math.round(100 * share)}% ${lastSwitchFit.extrapName} (extrapolation), ${100 - Math.round(100 * share)}% interpolation.`;
-    resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(${from} No prediction interval past the data.)`;
+    resultEl.textContent = `Predicted Y at x=${xLabel || queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(${from} No prediction interval past the data.)`;
     return;
   }
   const K = parseInt(document.getElementById('knnK').value, 10);
@@ -2280,14 +2291,14 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
     setTimeout(() => {
       try {
         if (!lastIntervalBuilder) lastIntervalBuilder = window.Regression.interpolationIntervalBuilder(lastFitXs, lastFitYs, lastIntervalFitFn);
-        if (!lastIntervalBuilder) { resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(Not enough rows for a cross-validated interval: needs at least 12.)`; return; }
+        if (!lastIntervalBuilder) { resultEl.textContent = `Predicted Y at x=${xLabel || queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(Not enough rows for a cross-validated interval: needs at least 12.)`; return; }
         const iv = lastIntervalBuilder.at(queryX);
         const point = lastPredictFn(queryX);
-        if (!iv) { resultEl.textContent = `Predicted Y at x=${queryX}: ${point.toFixed(4)}\n(No interval: x=${queryX} is outside the data range. The interval only covers between the first and last X.)`; return; }
+        if (!iv) { resultEl.textContent = `Predicted Y at x=${xLabel || queryX}: ${point.toFixed(4)}\n(No interval: x=${xLabel || queryX} is outside the data range. The interval only covers between the first and last X.)`; return; }
         let lo = iv.lowerWide, hi = iv.upperWide;
         if (lastBoundsSpec) { lo = window.Regression.clampToBounds(lastBoundsSpec, queryX, lo); hi = window.Regression.clampToBounds(lastBoundsSpec, queryX, hi); }
         resultEl.textContent =
-          `Predicted Y at x=${queryX}: ${point.toFixed(4)}\n` +
+          `Predicted Y at x=${xLabel || queryX}: ${point.toFixed(4)}\n` +
           `95% prediction interval for a new observation: [${lo.toFixed(4)}, ${hi.toFixed(4)}]\n` +
           `(from cross-validated errors of rows the model never saw, using only nearby x values; the gap at this x is ${iv.gap.toPrecision(3)} wide, about ${Math.round(iv.effectiveN)} nearby errors used, typical error ${iv.sd.toPrecision(3)}; widened by ${((iv.multiplierWide / 1.96 - 1) * 100).toFixed(0)}% for uncertainty in that error estimate)`;
       } catch (e) {
@@ -2297,13 +2308,13 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
     return;
   }
   if (lastFitIsInterpolator) {
-    resultEl.textContent = `Predicted Y at x=${queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(No prediction interval for this model.)`;
+    resultEl.textContent = `Predicted Y at x=${xLabel || queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(No prediction interval for this model.)`;
     return;
   }
   const pi = Regression.knnPredictionInterval(lastFitXs, lastFitYs, lastPredictFn, queryX, { K, rate });
   if (!pi) { resultEl.textContent = 'Not enough data points for a KNN interval.'; return; }
   resultEl.textContent =
-    `Predicted Y at x=${queryX}: ${pi.pointEstimate.toFixed(4)}\n` +
+    `Predicted Y at x=${xLabel || queryX}: ${pi.pointEstimate.toFixed(4)}\n` +
     `95% prediction interval (K=${pi.K} nearest-by-x residuals, decay rate=${pi.rate}): [${pi.lower.toFixed(4)}, ${pi.upper.toFixed(4)}]`;
 });
 </script>
