@@ -265,6 +265,21 @@ function looksNumeric(v) {
   return v.length > 0 && Number.isFinite(parseFloat(v)) && /^-?[\d.]+(e-?\d+)?$/i.test(v);
 }
 
+// Dates as X. An ISO date column (2020-01-31, 2020/01/31, optionally with a time like 2020-01-31 14:30)
+// becomes "days since the earliest date", so uneven gaps (weekends, missing months) keep their real
+// spacing. Only year-first formats are read: 01/02/2020 can't be told apart from 02/01/2020.
+const ISO_DATE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+function parseDateToDays(v) {
+  const m = ISO_DATE.exec(v);
+  if (!m) return NaN;
+  const [y, mo, d, h = 0, mi = 0, se = 0] = m.slice(1).map(q => (q === undefined ? 0 : Number(q)));
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return NaN;
+  const t = Date.UTC(y, mo - 1, d, h, mi, se);
+  const back = new Date(t);
+  if (back.getUTCMonth() !== mo - 1) return NaN; // 2020-02-31 and similar
+  return t / 86400000;
+}
+
 function parseTable(text) {
   const lines = text.trim().split(/\r?\n/).filter(l => l.trim().length);
   if (!lines.length) return null;
@@ -312,10 +327,24 @@ function parseTable(text) {
   const numericIdx = headers
     .map((h, i) => i)
     .filter(i => rows.filter(r => looksNumeric(r[i])).length / rows.length >= NUMERIC_COLUMN_THRESHOLD);
-  if (numericIdx.length < 2) return null;
 
-  const headersOut = numericIdx.map(i => headers[i]);
-  const columnsOut = numericIdx.map(i => rows.map(r => (looksNumeric(r[i]) ? parseFloat(r[i]) : NaN)));
+  const dateIdx = headers
+    .map((h, i) => i)
+    .filter(i => !numericIdx.includes(i) && rows.filter(r => Number.isFinite(parseDateToDays(r[i]))).length / rows.length >= NUMERIC_COLUMN_THRESHOLD);
+  const keepIdx = [...numericIdx, ...dateIdx].sort((a, b) => a - b);
+  if (keepIdx.length < 2) return null;
+
+  const headersOut = keepIdx.map(i => {
+    if (!dateIdx.includes(i)) return headers[i];
+    const days = rows.map(r => parseDateToDays(r[i])).filter(Number.isFinite);
+    return `${headers[i]} (days since ${new Date(Math.min(...days) * 86400000).toISOString().slice(0, 10)})`;
+  });
+  const columnsOut = keepIdx.map(i => {
+    if (!dateIdx.includes(i)) return rows.map(r => (looksNumeric(r[i]) ? parseFloat(r[i]) : NaN));
+    const days = rows.map(r => parseDateToDays(r[i]));
+    const origin = Math.floor(Math.min(...days.filter(Number.isFinite)));
+    return days.map(d => (Number.isFinite(d) ? d - origin : NaN));
+  });
 
   return { headers: headersOut, columns: columnsOut };
 }
