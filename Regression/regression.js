@@ -5177,7 +5177,7 @@ function chooseParameterCI(fitFn, xs, ys, predict, exactOrPlainCI, { iterations 
   const n = xs.length;
   if (n < 8) return exactOrPlainCI; // too little data for DW/White to mean anything
   const residuals = xs.map((x, i) => ys[i] - predict(x));
-  const dw = durbinWatsonOneSidedTest(xs, residuals);
+  const dw = durbinWatsonGateTest(fitFn, xs, ys, residuals);
   const wt = whiteTest(xs, residuals);
   if (dw && dw.pValue < GATE_P_VALUE) {
     const ci = movingBlockBootstrapParameterCI(fitFn, xs, ys, { iterations, seed });
@@ -5661,7 +5661,7 @@ function durbinWatsonTest(residuals) {
 // synthetic series with known truth: at its own 0.05 cutoff it beats the two-sided
 // test's coverage by +0.2 (held-out real-like mix) to +1.6 (plain mix); negatively
 // autocorrelated series (8% of real-like) no longer trigger the wide bootstrap.
-// k defaults to 3 (quadratic); other model shapes are approximated by that.
+// k = number of fitted terms (default 3 = quadratic); durbinWatsonGateTest supplies the real count.
 function durbinWatsonOneSidedTest(xs, residuals, k = 3) {
   const n = residuals.length;
   if (n < k + 3 || xs.length !== n) return null;
@@ -5704,6 +5704,28 @@ function durbinWatsonOneSidedTest(xs, residuals, k = 3) {
   if (!(variance > 0)) return null;
   const z = (dw - mean) / Math.sqrt(variance);
   return { dw, pValue: normalCDFSimple(z) };                  // small DW = positive autocorrelation
+}
+
+// Number of fitted terms in a fit object (used as k by the one-sided DW test).
+// Polynomials expose coeffs[]; the other shapes expose named parameters ('shift' on the
+// logarithmic fit is a fixed positivity offset, not a fitted term). Smoothers (loess,
+// splines, kernels) have no fixed count, so they return null.
+function fitParamCount(fit) {
+  if (!fit) return null;
+  if (Array.isArray(fit.coeffs)) return fit.coeffs.length;
+  let c = 0;
+  for (const key of ['a', 'b', 'c', 'd', 'slope', 'intercept']) if (typeof fit[key] === 'number' && Number.isFinite(fit[key])) c++;
+  return c > 0 ? c : null;
+}
+// Gate version: refits once with fitFn to count terms (k), then runs the one-sided test.
+// Falls back to k = 3 when the count is unknown or the refit fails. Backtest by model
+// shape (iid noise): assuming k = 3 for everything over-flagged constant/line/exponential
+// fits (10-24% at p<0.05) and under-flagged degree-5 and loess fits (0-1%); using the
+// true count brings polynomials, lines and robust lines to about 4-7%.
+function durbinWatsonGateTest(fitFn, xs, ys, residuals) {
+  let k = 3;
+  try { const kk = fitParamCount(fitFn(xs, ys)); if (kk && kk >= 1 && kk <= 8) k = kk; } catch (e) { /* keep 3 */ }
+  return durbinWatsonOneSidedTest(xs, residuals, k);
 }
 
 // --- Regularized lower incomplete gamma P(a,x), needed for the chi-square
@@ -6888,7 +6910,7 @@ const Regression = {
   fitSARIMA, formatSARIMAEquation, fitSARIMAAuto, detectSeasonalPeriod,
   fitProphetStyle, formatProphetEquation, fitProphetStyleAuto,
   computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeR2Weighted, computeR2MultiWeighted,
-  shapiroWilkTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, whiteTest, knnPredictionInterval,
+  shapiroWilkTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, durbinWatsonGateTest, fitParamCount, whiteTest, knnPredictionInterval,
   welchTTest, recenteredBootstrapMeanDiffTest, grubbsOutlierTest, yuenTrimmedMeansTest, twoSampleMeanTest, formatTwoSampleMeanTest,
   fDistributionCDF, overallFTest, formatFTest,
   zScoreStandardize, normalQuantileStandardize, standardizeForImportance, sampleSkewness,

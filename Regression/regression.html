@@ -1117,7 +1117,7 @@ function renderWithCI(baseText, ciJob, xs, ys) {
   // actually fire; a well-behaved fit still shows its exact CI instantly.
   if (ciJob && ciJob.exactCi && ciJob.predict && xs.length >= 8) {
     const residuals = xs.map((x, i) => ys[i] - ciJob.predict(x));
-    const dw = Regression.durbinWatsonOneSidedTest(xs, residuals);
+    const dw = Regression.durbinWatsonGateTest(ciJob.fitFn, xs, ys, residuals);
     const wt = Regression.whiteTest(xs, residuals);
     const gateFires = (dw && dw.pValue < Regression.GATE_P_VALUE) || (wt && wt.pValue < Regression.GATE_P_VALUE);
     if (!gateFires) {
@@ -1516,7 +1516,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     const residuals = xs.map((x, i) => ys[i] - lastPredictFn(x));
     const sw = Regression.shapiroWilkTest(residuals);
     const dw = Regression.durbinWatsonTest(residuals);
-    const dw1 = Regression.durbinWatsonOneSidedTest(xs, residuals) || dw;
+    const dw1 = (ciJob && ciJob.fitFn ? Regression.durbinWatsonGateTest(ciJob.fitFn, xs, ys, residuals) : Regression.durbinWatsonOneSidedTest(xs, residuals)) || dw;
     const wt = Regression.whiteTest(xs, residuals);
     if (!sw || !dw) return '';
     const swFlag = sw.pValue < Regression.GATE_P_VALUE ? '  <-- residuals may not be normal' : '';
