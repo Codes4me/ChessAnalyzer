@@ -957,8 +957,11 @@ function selectByInterleavedCV(xs, ys, {
 }
 
 // Auto switch: Auto interpolation inside the data, then a straight-line blend into
-// the Auto extrapolation pick, reaching it fully 2c average point spacings past
-// either end (spacing = x range / number of points; half and half at c spacings).
+// the Auto extrapolation pick, reaching it fully 2c median point spacings past
+// either end (spacing = median gap between neighbouring X values, repeats ignored; half and
+// half at c spacings). The median replaced x range / number of points: on unevenly spaced X a
+// few big gaps pull the average up (about 1.4x the median on dated series), so the blend
+// length changed with the gaps rather than with the typical spacing.
 // Backtested on forecasts past the LAST x only; using it before the first x is an
 // assumption. c=13 was chosen on the synthetic generator (best hard cutoff about 16);
 // the real corpus could not tell values of c apart. The 0-to-2c blend beat a hard
@@ -978,7 +981,10 @@ function fitInterpExtrapSwitch(xs, ys, { c = 13, candidatePool = CANDIDATES, int
     try { extrap = selection.candidate.fit(sx, sy); extrapName = selection.name; break; }
     catch (e) { excluded.push(selection.candidate.name); }
   }
-  const spacing = (sx[n - 1] - sx[0]) / n;
+  const gaps = [];
+  for (let i = 1; i < n; i++) if (sx[i] - sx[i - 1] > 0) gaps.push(sx[i] - sx[i - 1]);
+  gaps.sort((a, b) => a - b);
+  const spacing = gaps.length ? (gaps.length % 2 ? gaps[gaps.length >> 1] : (gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2) : 0;
   const lo = sx[0] - 2 * c * spacing, hi = sx[n - 1] + 2 * c * spacing; // outside these it is all extrapolation
   // Share of the prediction that comes from the extrapolation model (0 inside the data, 1 from lo/hi out).
   // A model with no value out there (e.g. logarithmic at x <= 0) gets no share.
