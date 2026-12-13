@@ -145,8 +145,15 @@ function compareVersions(groups, results, metric) {
 }
 
 function evaluateDataset(group, selectionOptions = {}) {
-  const xs = group.columns[0];
-  const ys = group.columns[1];
+  let xs = group.columns[0];
+  let ys = group.columns[1];
+  // The train/test split below takes rows by position, so rows must be in x order (selection already
+  // sorts internally). Otherwise a file listed newest-first, or with an odd row last, holds out the wrong
+  // rows (e.g. the smallest x). Sorted files are untouched.
+  if (xs.some((v, i) => i > 0 && v < xs[i - 1])) {
+    const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b);
+    xs = order.map(i => xs[i]); ys = order.map(i => ys[i]);
+  }
   const n = xs.length;
 
   const trainPoolLen = Math.floor(n * 0.7);

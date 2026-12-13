@@ -1685,6 +1685,14 @@ document.getElementById('runBtn').addEventListener('click', () => {
 
   if (modelType === 'auto') {
     try {
+      // The 70/30 split (and every fit below) takes rows by position, so rows must be in x order: a file
+      // that lists rows newest-first, or with an odd row at the end, would otherwise hold out whichever
+      // rows happen to come last (e.g. the SMALLEST x). Model selection already sorts internally; now the
+      // held-out test and final fits do too. Sorted input is untouched.
+      const rowsUnsorted = xs.some((v, i) => i > 0 && v < xs[i - 1]);
+      const rowOrder = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b);
+      const axs = rowsUnsorted ? rowOrder.map(i => xs[i]) : xs;
+      const ays = rowsUnsorted ? rowOrder.map(i => ys[i]) : ys;
       // Model TYPE selection and the FINAL fit both change together with
       // the checkbox, so between them they always use every row exactly
       // once — no row is left completely unused either way:
@@ -1738,13 +1746,13 @@ document.getElementById('runBtn').addEventListener('click', () => {
 
       let trainXs, trainYs, testXs, testYs, trainLen, testLen;
       if (!useFullData) {
-        trainLen = Math.floor(xs.length * 0.7);
-        testLen = xs.length - trainLen;
+        trainLen = Math.floor(axs.length * 0.7);
+        testLen = axs.length - trainLen;
         if (trainLen < 2 || testLen < 2) {
-          throw new Error(`Not enough rows (${xs.length}) for a 70/30 held-out test — check "Use full dataset" instead.`);
+          throw new Error(`Not enough rows (${axs.length}) for a 70/30 held-out test — check "Use full dataset" instead.`);
         }
-        trainXs = xs.slice(0, trainLen); trainYs = ys.slice(0, trainLen);
-        testXs = xs.slice(trainLen); testYs = ys.slice(trainLen);
+        trainXs = axs.slice(0, trainLen); trainYs = ays.slice(0, trainLen);
+        testXs = axs.slice(trainLen); testYs = ays.slice(trainLen);
       }
 
       // A candidate can legitimately WIN selection on the FIT/CHECK split
@@ -1784,11 +1792,11 @@ document.getElementById('runBtn').addEventListener('click', () => {
         const pool = fullCandidatePool.filter(c => !excludedNames.includes(c.name));
         if (!pool.length) throw new Error('Every candidate failed to refit on this data.');
         selection = useFullData
-          ? ModelCandidates.selectByExtrapolation(xs, ys, { fitFrac: 0.7, checkFrac: 0.3, candidatePool: pool, ...gateOverrides })
-          : ModelCandidates.selectByExtrapolation(xs, ys, { candidatePool: pool, ...gateOverrides });
+          ? ModelCandidates.selectByExtrapolation(axs, ays, { fitFrac: 0.7, checkFrac: 0.3, candidatePool: pool, ...gateOverrides })
+          : ModelCandidates.selectByExtrapolation(axs, ays, { candidatePool: pool, ...gateOverrides });
         try {
           if (useFullData) {
-            finalFit = selection.candidate.fit(xs, ys);
+            finalFit = selection.candidate.fit(axs, ays);
           } else {
             finalFit = selection.candidate.fit(trainXs, trainYs);
           }
@@ -1802,8 +1810,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
       if (!finalFit) throw new Error('Every candidate failed to refit on this data.');
 
       let extraLine;
+      const sortNote = rowsUnsorted ? '\n  (rows were not in x order, so they were sorted by x before the fit and the held-out test)' : '';
       if (useFullData) {
-        ({ fit: finalFit, note: robustNote } = maybeApplyLogLinearGate(finalFit, xs, ys));
+        ({ fit: finalFit, note: robustNote } = maybeApplyLogLinearGate(finalFit, axs, ays));
         extraLine = `  R² on all the data: ${finalFit.r2.toFixed(4)}`;
       } else {
         ({ fit: finalFit, note: robustNote } = maybeApplyLogLinearGate(finalFit, trainXs, trainYs));
@@ -1816,6 +1825,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
         extraLine = `  R² on the training 70% (${trainLen} rows): ${finalFit.r2.toFixed(4)}\n` +
                     `  R² on the held-out last 30% (${testLen} rows): ${testR2.toFixed(4)}`;
       }
+      extraLine += sortNote;
 
       const selectionDesc = useFullData
         ? 'fitting the first 70% of rows and checking how well it predicted the last 30%'
