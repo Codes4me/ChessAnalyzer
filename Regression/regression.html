@@ -1981,7 +1981,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
             (fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '');
-      ciJob = { fitFn: (rxs, rys) => Regression.fitSinusoidalTrend(rxs, rys), predict: fit.predict };
+      ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit, true), predict: fit.predict };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
@@ -1993,7 +1993,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `Sinusoidal\n` +
             `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
-      ciJob = { fitFn: (rxs, rys) => Regression.fitSinusoidal(rxs, rys, { iters: 1000 }), predict: fit.predict };
+      ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit), predict: fit.predict };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;

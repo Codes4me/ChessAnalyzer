@@ -2199,7 +2199,7 @@ const SINE_LINE_MAX_DRIFT = 0.3;
 // Now: scan frequencies from 0.25 to 12 cycles across the data in steps of
 // 0.05, solve the line fit at each, then polish the best one by golden-section
 // search. `iters` and `lr` are accepted for compatibility and ignored.
-function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_MAX_DRIFT } = {}) {
+function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_MAX_DRIFT, near = null } = {}) {
   const n = xs.length;
   if (n < (trend ? 5 : 4)) throw new Error(`Need at least ${trend ? 5 : 4} data points to fit a sinusoidal curve${trend ? ' with a straight-line term' : ''}.`);
   const mean = arr => arr.reduce((s, v) => s + v, 0) / arr.length;
@@ -2217,11 +2217,13 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_
   // Returns { sse, A, B, d, e } or null when the system is singular.
   const solveAt = w => {
     const M = Array.from({ length: k }, () => new Array(k).fill(0)), v = new Array(k).fill(0);
+    const row = new Array(k);
     for (let i = 0; i < n; i++) {
-      const row = [Math.sin(w * xc[i]), Math.cos(w * xc[i]), 1];
-      if (trend) row.push(xc[i] / xScale);
-      for (let a = 0; a < k; a++) { for (let b = 0; b < k; b++) M[a][b] += row[a] * row[b]; v[a] += row[a] * ys[i]; }
+      row[0] = Math.sin(w * xc[i]); row[1] = Math.cos(w * xc[i]); row[2] = 1;
+      if (trend) row[3] = xc[i] / xScale;
+      for (let a = 0; a < k; a++) { const ra = row[a]; const Ma = M[a]; for (let b = a; b < k; b++) Ma[b] += ra * row[b]; v[a] += ra * ys[i]; }
     }
+    for (let a = 1; a < k; a++) for (let b = 0; b < a; b++) M[a][b] = M[b][a];
     let sol;
     try { sol = solveLinearSystem(M, v); } catch (e) { return null; }
     if (!sol || !sol.every(Number.isFinite)) return null;
@@ -2250,11 +2252,17 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_
 
   const wOf = cycles => 2 * Math.PI * cycles / span;
   let best = null;
+  // near = { cycles, half } limits the scan to that many cycles either side of a known good frequency (the
+  // confidence-interval refits use it: ~3x faster; the coverage and intervals matched the full scan on clear signals
+  // and on 3 of 4 real series, and it blocks far-off frequency jumps that made the 24-row air travel interval absurd). Falls back to the full scan.
   const STEP = 0.05, MAX_CYCLES = 12;
-  for (let cyc = 0.25; cyc <= MAX_CYCLES + 1e-9; cyc += STEP) {
+  let scanLo = 0.25, scanHi = MAX_CYCLES;
+  if (near && Number.isFinite(near.cycles)) { scanLo = Math.max(0.25, near.cycles - near.half); scanHi = Math.min(MAX_CYCLES, near.cycles + near.half); }
+  for (let cyc = scanLo; cyc <= scanHi + 1e-9; cyc += STEP) {
     const r = solveAt(wOf(cyc));
     if (r && (!best || r.sse < best.sse)) { best = r; best.cyc = cyc; }
   }
+  if (!best && near) return fitSinusoidal(xs, ys, { iters, lr, trend, maxDrift });
   if (!best) throw new Error('The sinusoidal fit did not converge for this data.');
 
   // polish: golden-section search on the frequency inside one grid step either side
@@ -2279,6 +2287,12 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_
 }
 // Sine plus a straight line: y = a*sin(b*x + c) + d + e*x. Same frequency search; the line lets it follow a
 // seasonal pattern that also drifts up or down.
+// CI refits: a fitFn that scans only +-2 cycles around the original fit's frequency (see fitSinusoidal's `near`).
+function sinusoidalRefitFn(xs, ys, fit, trend = false) {
+  const span = arrayMax(xs) - arrayMin(xs);
+  const cycles = fit.b * span / (2 * Math.PI);
+  return (rxs, rys) => fitSinusoidal(rxs, rys, { trend, near: { cycles, half: 2 } });
+}
 function fitSinusoidalTrend(xs, ys, opts = {}) { return fitSinusoidal(xs, ys, { ...opts, trend: true }); }
 
 function formatSinusoidalEquation({ a, b, c, d, e }) {
@@ -7131,6 +7145,7 @@ const Regression = {
   fitTrimmedLogisticCurve,
   fitExponentialOffset, formatExponentialOffsetEquation,
   fitPower, formatPowerEquation,
+  sinusoidalRefitFn,
   fitPowerOffset, formatPowerOffsetEquation,
   fitLogarithmic, formatLogarithmicEquation,
   fitReciprocal, formatReciprocalEquation,
