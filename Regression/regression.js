@@ -6777,6 +6777,7 @@ function applyBoundsToFit(fit, xs, ys, spec) {
   const rawPredict = fit.predict;
   const predict = function (x, ...rest) { return clampToBounds(spec, x, rawPredict.call(this, x, ...rest)); };
   Object.assign(predict, rawPredict);
+  predict.unclampedPredict = rawPredict; // so the page can warn where the shape itself would leave the bounds
   const out = { ...fit, predict, unclampedPredict: rawPredict, boundsApplied: true };
   if (Array.isArray(xs) && Array.isArray(ys) && xs.length === ys.length && xs.length > 0) {
     let changed = false;
@@ -6793,6 +6794,30 @@ function applyBoundsToFit(fit, xs, ys, spec) {
     }
   }
   return out;
+}
+
+// Where would the fitted SHAPE (before the clamp safety net) leave the bounds if x kept going past the
+// data? Looks up to `multiple` data-ranges past the last x, on a 120-point grid. Returns the first crossing,
+// { x, value, bound, side: 'upper' | 'lower', ranges }, or null if the curve stays inside (or can't be
+// evaluated). The bounds box re-fits and clamps, but never changes the model type, so e.g. an exponential
+// fitted to a 0-10 score still grows without limit; this tells the user when that happens.
+function boundsHorizonCheck(spec, rawPredict, xs, multiple = 3) {
+  if (!spec || typeof rawPredict !== 'function' || !xs || xs.length < 2) return null;
+  let lo = Infinity, hi = -Infinity;
+  for (const x of xs) { if (x < lo) lo = x; if (x > hi) hi = x; }
+  const range = hi - lo;
+  if (!(range > 0)) return null;
+  const N = 120, tol = 1e-9 * (Math.abs(hi) + Math.abs(lo) + 1);
+  for (let i = 1; i <= N; i++) {
+    const x = hi + range * multiple * i / N;
+    if (!boundsInDomain(spec, x)) continue;
+    let v; try { v = rawPredict(x); } catch (e) { return null; }
+    if (!Number.isFinite(v)) continue;
+    const l = spec.lowerFn ? spec.lowerFn(x) : -Infinity, u = spec.upperFn ? spec.upperFn(x) : Infinity;
+    if (Number.isFinite(u) && v > u + tol) return { x, value: v, bound: u, side: 'upper', ranges: multiple * i / N };
+    if (Number.isFinite(l) && v < l - tol) return { x, value: v, bound: l, side: 'lower', ranges: multiple * i / N };
+  }
+  return null;
 }
 
 // Points where the constraint is checked: every training x inside the
@@ -7014,7 +7039,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,

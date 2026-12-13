@@ -1190,6 +1190,18 @@ document.getElementById('runBtn').addEventListener('click', () => {
       `\n  (parameters were re-fit to respect the bounds, then predictions are clamped as a safety net; R² above is on the original data)`
     : '';
 
+  // The Bounds box re-fits and clamps but never changes the model type, so a shape like an exponential
+  // can still run past a bound just beyond the data. Say so (looks up to 3 data-ranges past the last x).
+  function boundsShapeWarning() {
+    if (!boundsSpec || modelType === 'discrete' || !lastPredictFn || !lastPredictFn.unclampedPredict) return '';
+    const c = Regression.boundsHorizonCheck(boundsSpec, lastPredictFn.unclampedPredict, xs, 3);
+    if (!c) return '';
+    const num = v => Number(v.toPrecision(4));
+    return `\n  Heads up: the fitted shape is not bounded. Left alone it would ${c.side === 'upper' ? 'pass your upper' : 'fall below your lower'} bound (${num(c.bound)}) at about x=${num(c.x)} ` +
+      `(${c.ranges.toFixed(1)}x the data's x-range past the last row; it would reach ${num(c.value)}). The clamp above only caps the prediction there, ` +
+      `so forecasts that far out sit on the bound. A bounded shape such as the S-curve avoids this.`;
+  }
+
   if (document.getElementById('viewType').value === 'boxplot') {
     const columns = group.headers.map((label, i) => {
       const values = group.columns[i].filter(Number.isFinite);
@@ -1641,7 +1653,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
-    renderWithCI(out + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+    renderWithCI(out + (modelType === 'discrete' ? '' : boundsNote + boundsShapeWarning()) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
     return;
   }
 
@@ -2261,7 +2273,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix + 'Error: ' + e.message;
     }
   }
-  renderWithCI(out + windowNote + (modelType === 'discrete' ? '' : boundsNote) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+  renderWithCI(out + windowNote + (modelType === 'discrete' ? '' : boundsNote + boundsShapeWarning()) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
 });
 
 // Scrolling the mouse wheel over a focused number input normally nudges its
