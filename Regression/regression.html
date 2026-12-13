@@ -1537,7 +1537,14 @@ document.getElementById('runBtn').addEventListener('click', () => {
     const swCrossLine = `\n      density-crossover: ${Regression.shapiroWilkLooksNonNull(sw.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.SW_P_STAR.toFixed(4)})`;
     const wtCrossLine = wt ? `\n      density-crossover: ${Regression.whiteLooksNonNull(wt.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.WHITE_P_STAR.toFixed(4)})` : '';
     const dwCrossLine = `\n      density-crossover: ${Regression.durbinWatsonLooksNonNull(dw.pValue) ? 'looks NON-NULL' : 'looks null'} (p cutoff ${Regression.DW_P_STAR.toFixed(4)})`;
-    const wtLine = wt ? `\n    White's test (H0: constant error variance):      LM=${wt.LM.toFixed(4)}  p=${wt.pValue.toFixed(4)}${wtFlag}${wtCrossLine}` : '';
+    // Same two checks after removing lag-1 autocorrelation (only when it is clearly positive):
+    // persistent residuals make the plain tests over-flag. Shown beside them; the gate is unchanged.
+    const swW = Regression.shapiroWilkWhitenedTest(xs, residuals);
+    const spT = Regression.spreadTest(xs, residuals);
+    const whitenLine = (swW && spT && swW.whitened)
+      ? `\n    Same two checks after removing autocorrelation (phi=${swW.phi.toFixed(2)}): normal p=${swW.pValue.toFixed(4)}${swW.pValue < Regression.GATE_P_VALUE ? ' (not normal)' : ' (looks normal)'}; spread p=${spT.pValue.toFixed(4)}${spT.pValue < Regression.GATE_P_VALUE ? ' (spread changes)' : ' (spread looks flat)'}`
+      : '';
+    const wtLine = wt ? `\n    White's test (H0: constant error variance):      LM=${wt.LM.toFixed(4)}  p=${wt.pValue.toFixed(4)}${wtFlag}${wtCrossLine}${whitenLine}` : '';
     const dwNote = dw1.pValue < Regression.GATE_P_VALUE
       ? `\n      Note: a low Durbin-Watson p-value has two different possible causes, and this test\n` +
         `      can't tell them apart on its own: (1) the underlying data genuinely has serial\n` +

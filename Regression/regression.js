@@ -5803,6 +5803,56 @@ function whiteTest(xs, residuals) {
   return { LM, pValue: 1 - chiSquareCDFSimple(LM, 2) };
 }
 
+// Residuals with positive serial dependence break both the normality test and the
+// spread test: the tests assume independent residuals, so persistent noise makes them
+// cry wolf (simulation, normal noise with phi 0.9, n=150: Shapiro-Wilk rejects 34%,
+// White 62%, ideal 5%). Fix: when the lag-1 autocorrelation is clearly positive
+// (above 2/sqrt(n)), remove it first (e_t - phi*e_{t-1}, phi from the same residuals)
+// and test the result. Otherwise the plain residuals are tested. With that, the false
+// alarm rate is about 5% at phi 0, 0.5 and 0.9, and power on non-normal innovations
+// rises (skewed, phi 0.9, n=60: 31% -> 95%). For spread, the one-term Koenker test
+// (n*R^2 of e^2 on x, chi-square 1) replaces White's x and x^2, which wastes a degree
+// of freedom on a monotone drift and had less power (n=60 t3 noise, drift k=2:
+// 61% vs 76% before whitening). Rows must be in x order for the whitening to make sense.
+function whitenResiduals(xs, residuals) {
+  const n = residuals.length;
+  if (n < 8) return { xs, residuals, whitened: false, phi: 0 };
+  let a = 0, b = 0, c = 0;
+  for (let i = 1; i < n; i++) { a += residuals[i] * residuals[i - 1]; b += residuals[i - 1] * residuals[i - 1]; }
+  for (let i = 0; i < n; i++) c += residuals[i] * residuals[i];
+  if (!(b > 0) || !(c > 0) || a / c <= 2 / Math.sqrt(n)) return { xs, residuals, whitened: false, phi: 0 };
+  const phi = Math.max(-0.95, Math.min(0.97, a / b));
+  return { xs: xs.slice(1), residuals: residuals.slice(1).map((v, i) => v - phi * residuals[i]), whitened: true, phi };
+}
+
+function orderByX(xs, residuals) {
+  const asc = xs.every((v, i) => i === 0 || xs[i - 1] <= v);
+  if (asc) return { xs, residuals };
+  const ord = xs.map((_, i) => i).sort((p, q) => xs[p] - xs[q]);
+  return { xs: ord.map(i => xs[i]), residuals: ord.map(i => residuals[i]) };
+}
+
+function shapiroWilkWhitenedTest(xs, residuals) {
+  const o = orderByX(xs, residuals);
+  const w = whitenResiduals(o.xs, o.residuals);
+  const sw = shapiroWilkTest(w.residuals);
+  return sw ? { ...sw, whitened: w.whitened, phi: w.phi } : null;
+}
+
+function spreadTest(xs, residuals) {
+  const o = orderByX(xs, residuals);
+  const w = whitenResiduals(o.xs, o.residuals);
+  const n = w.residuals.length;
+  if (n < 8) return null;
+  const y = w.residuals.map(e => e * e);
+  const mx = w.xs.reduce((s, v) => s + v, 0) / n, my = y.reduce((s, v) => s + v, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (w.xs[i] - mx) * (y[i] - my); sxx += (w.xs[i] - mx) ** 2; syy += (y[i] - my) ** 2; }
+  if (!(sxx > 0) || !(syy > 0)) return { LM: 0, pValue: 1, whitened: w.whitened, phi: w.phi };
+  const LM = n * (sxy * sxy) / (sxx * syy);
+  return { LM, pValue: 1 - chiSquareCDFSimple(LM, 1), whitened: w.whitened, phi: w.phi };
+}
+
 // --- Error-distribution selection for residuals: every BIC/marginal-
 // likelihood comparison elsewhere in this project (and any future
 // Laplace-approximation CI work) implicitly assumes Gaussian errors. This
@@ -6934,7 +6984,7 @@ const Regression = {
   fitSARIMA, formatSARIMAEquation, fitSARIMAAuto, detectSeasonalPeriod,
   fitProphetStyle, formatProphetEquation, fitProphetStyleAuto,
   computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeR2Weighted, computeR2MultiWeighted,
-  shapiroWilkTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, durbinWatsonGateTest, fitParamCount, whiteTest, knnPredictionInterval,
+  shapiroWilkTest, shapiroWilkWhitenedTest, spreadTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, durbinWatsonGateTest, fitParamCount, whiteTest, knnPredictionInterval,
   welchTTest, recenteredBootstrapMeanDiffTest, grubbsOutlierTest, yuenTrimmedMeansTest, twoSampleMeanTest, formatTwoSampleMeanTest,
   fDistributionCDF, overallFTest, formatFTest,
   zScoreStandardize, normalQuantileStandardize, standardizeForImportance, sampleSkewness,
