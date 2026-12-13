@@ -2168,65 +2168,66 @@ function formatReciprocalEquation({ a, b }) {
 
 // Fits y = a*sin(b*x + c) + d — a repeating wave: a = height above/below the
 // midline, b = how fast it cycles, c = how far it's shifted sideways, d =
-// the midline itself. Frequency (b) is the hard part to find by gradient
-// descent alone — a bad starting guess just settles into the nearest wrong
-// cycle count — so this tries several starting frequencies (covering half a
-// cycle up to 4 full cycles across the data) and keeps whichever converges
-// to the best fit.
-function fitSinusoidal(xs, ys, { iters = 5000, lr = 0.05 } = {}) {
+// the midline itself.
+// For a FIXED frequency the other three numbers are an ordinary straight-line
+// fit (y = A*sin(wx) + B*cos(wx) + d, with a = sqrt(A^2+B^2) and c = atan2(B, A)),
+// so only the frequency needs searching. Gradient descent from a few guessed
+// frequencies (the old method) got stuck: on a year of daily temperatures
+// (one cycle, 365 rows) it found R^2 0.01 where the best sine gets 0.995.
+// Now: scan frequencies from 0.25 to 12 cycles across the data in steps of
+// 0.05, solve the line fit at each, then polish the best one by golden-section
+// search. `iters` and `lr` are accepted for compatibility and ignored.
+function fitSinusoidal(xs, ys, { iters, lr } = {}) {
   const n = xs.length;
   if (n < 4) throw new Error('Need at least 4 data points to fit a sinusoidal curve.');
-
   const mean = arr => arr.reduce((s, v) => s + v, 0) / arr.length;
-  const xMean = mean(xs);
-  const xStd = Math.sqrt(mean(xs.map(x => (x - xMean) ** 2))) || 1;
-  const xn = xs.map(x => (x - xMean) / xStd);
-  const yMean = mean(ys);
-  const yAmpGuess = Math.sqrt(mean(ys.map(y => (y - yMean) ** 2))) * Math.SQRT2 || 1;
-  const xnSpan = arrayMax(xn) - arrayMin(xn) || 1;
+  const xMean = mean(xs), yMean = mean(ys);
+  const xc = xs.map(x => x - xMean);
+  const span = arrayMax(xs) - arrayMin(xs);
+  if (!(span > 0)) throw new Error('Every X value is identical — cannot fit a sinusoidal curve.');
+  let ssTot = 0;
+  for (const y of ys) ssTot += (y - yMean) ** 2;
 
-  let best = null;
-  for (const cycles of [0.5, 1, 1.5, 2, 3, 4]) {
-    let a = yAmpGuess, b = (2 * Math.PI * cycles) / xnSpan, c = 0, d = yMean;
-    let diverged = false;
-
-    for (let it = 0; it < iters; it++) {
-      let ga = 0, gb = 0, gc = 0, gd = 0;
-      for (let i = 0; i < n; i++) {
-        const z = b * xn[i] + c;
-        const s = Math.sin(z);
-        const err = a * s + d - ys[i];
-        ga += err * s;
-        gb += err * a * Math.cos(z) * xn[i];
-        gc += err * a * Math.cos(z);
-        gd += err;
-      }
-      a -= lr * (2 * ga / n);
-      b -= lr * (2 * gb / n);
-      c -= lr * (2 * gc / n);
-      d -= lr * (2 * gd / n);
-      if (![a, b, c, d].every(Number.isFinite)) { diverged = true; break; }
-    }
-    if (diverged) continue;
-
-    let ssRes = 0, ssTot = 0;
+  // Least squares for one frequency w; returns { sse, A, B, d } or null when the 3x3 system is singular.
+  const solveAt = w => {
+    let ss = 0, sc = 0, s1 = 0, cc = 0, c1 = 0, ysn = 0, ycs = 0, y1 = 0;
     for (let i = 0; i < n; i++) {
-      ssRes += (ys[i] - (a * Math.sin(b * xn[i] + c) + d)) ** 2;
-      ssTot += (ys[i] - yMean) ** 2;
+      const sn = Math.sin(w * xc[i]), cs = Math.cos(w * xc[i]), y = ys[i];
+      ss += sn * sn; sc += sn * cs; s1 += sn; cc += cs * cs; c1 += cs; ysn += sn * y; ycs += cs * y; y1 += y;
     }
-    const r2 = ssTot === 0 ? 1 : 1 - ssRes / ssTot;
-    if (!best || r2 > best.r2) best = { a, b, c, d, r2 };
-  }
+    let sol;
+    try { sol = solveLinearSystem([[ss, sc, s1], [sc, cc, c1], [s1, c1, n]], [ysn, ycs, y1]); } catch (e) { return null; }
+    if (!sol || !sol.every(Number.isFinite)) return null;
+    const [A, B, d] = sol;
+    let sse = 0;
+    for (let i = 0; i < n; i++) sse += (ys[i] - (A * Math.sin(w * xc[i]) + B * Math.cos(w * xc[i]) + d)) ** 2;
+    return { sse, A, B, d, w };
+  };
 
+  const wOf = cycles => 2 * Math.PI * cycles / span;
+  let best = null;
+  const STEP = 0.05, MAX_CYCLES = 12;
+  for (let cyc = 0.25; cyc <= MAX_CYCLES + 1e-9; cyc += STEP) {
+    const r = solveAt(wOf(cyc));
+    if (r && (!best || r.sse < best.sse)) { best = r; best.cyc = cyc; }
+  }
   if (!best) throw new Error('The sinusoidal fit did not converge for this data.');
 
-  // Undo the x normalization: z = b*xn + c = b*(x-xMean)/xStd + c
-  //                              = (b/xStd)*x + (c - b*xMean/xStd)
-  const finalB = best.b / xStd;
-  const finalC = best.c - (best.b * xMean) / xStd;
-  const predict = x => best.a * Math.sin(finalB * x + finalC) + best.d;
+  // polish: golden-section search on the frequency inside one grid step either side
+  let lo = Math.max(0.05, best.cyc - STEP), hi = best.cyc + STEP;
+  const g = (Math.sqrt(5) - 1) / 2;
+  let x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo), f1 = solveAt(wOf(x1)), f2 = solveAt(wOf(x2));
+  for (let k = 0; k < 40 && f1 && f2; k++) {
+    if (f1.sse < f2.sse) { hi = x2; x2 = x1; f2 = f1; x1 = hi - g * (hi - lo); f1 = solveAt(wOf(x1)); }
+    else { lo = x1; x1 = x2; f1 = f2; x2 = lo + g * (hi - lo); f2 = solveAt(wOf(x2)); }
+  }
+  for (const f of [f1, f2]) if (f && f.sse < best.sse) best = f;
 
-  return { type: 'sinusoidal', a: best.a, b: finalB, c: finalC, d: best.d, r2: computeR2(xs, ys, predict), predict };
+  const a = Math.hypot(best.A, best.B), c0 = Math.atan2(best.B, best.A), b = best.w, d = best.d;
+  // y = A sin(w*(x-xMean)) + B cos(w*(x-xMean)) + d = a sin(w*x + c0 - w*xMean) + d
+  const c = c0 - b * xMean;
+  const predict = x => a * Math.sin(b * x + c) + d;
+  return { type: 'sinusoidal', a, b, c, d, r2: computeR2(xs, ys, predict), predict };
 }
 
 function formatSinusoidalEquation({ a, b, c, d }) {
@@ -4623,7 +4624,7 @@ function percentileCI(vals) {
 // change: coverage stays flat at ~90-93% same as before, no regression --
 // this fix targets baseline calibration, not outlier robustness, and
 // doesn't materially change behavior under contamination either way.
-function bootstrapParameterCI(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED } = {}) {
+function* bootstrapParameterCISteps(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED } = {}) {
   const n = xs.length;
   // Too few points and the resampled fits are just noise reshuffled — the
   // "interval" would be meaningless rather than merely wide.
@@ -4690,6 +4691,7 @@ function bootstrapParameterCI(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED
   }
 
   for (let i = 0; i < iterations; i++) {
+    yield i / iterations; // lets the page time-slice the bootstrap (see runSteps)
     const rxs = new Array(n), rys = new Array(n);
     for (let j = 0; j < n; j++) {
       const idx = Math.floor(random() * n);
@@ -4772,7 +4774,7 @@ function bootstrapParameterCI(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED
 // (worse at small n) up to ~76-94% with both corrections applied -- still
 // short of 95% at small n, but meaningfully closer at every size tested;
 // see ar1_analytic_floor_test.js and ar1CoverageCorrectionFactor's comment.
-function movingBlockBootstrapParameterCI(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED, blockLength = null } = {}) {
+function* movingBlockBootstrapParameterCISteps(fitFn, xs, ys, { iterations = 150, seed = RNG_SEED, blockLength = null } = {}) {
   const n = xs.length;
   if (n < 5) return null;
   const L = Math.max(2, Math.min(n, blockLength || Math.round(n / 3)));
@@ -4785,6 +4787,7 @@ function movingBlockBootstrapParameterCI(fitFn, xs, ys, { iterations = 150, seed
   let successes = 0;
 
   for (let i = 0; i < iterations; i++) {
+    yield i / iterations; // lets the page time-slice the bootstrap (see runSteps)
     const rxs = [], rys = [];
     for (let b = 0; b < numBlocks; b++) {
       const start = Math.floor(random() * n); // circular: wraps past the end
@@ -4925,7 +4928,7 @@ function tScaledOrPercentileCI(vals, center, tCrit) {
 // good as or better than the uncorrected version at every rate tested, so
 // this doesn't reintroduce the outlier-sensitivity problem the rejected
 // capping attempt was trying (and failing) to fix.
-function wildBootstrapParameterCI(fitFn, xs, ys, predict, { iterations = 150, seed = RNG_SEED } = {}) {
+function* wildBootstrapParameterCISteps(fitFn, xs, ys, predict, { iterations = 150, seed = RNG_SEED } = {}) {
   const n = xs.length;
   if (n < 5) return null;
   const residuals = xs.map((x, i) => ys[i] - predict(x));
@@ -4951,6 +4954,7 @@ function wildBootstrapParameterCI(fitFn, xs, ys, predict, { iterations = 150, se
   let successes = 0;
 
   for (let i = 0; i < iterations; i++) {
+    yield i / iterations; // lets the page time-slice the bootstrap (see runSteps)
     const rys = new Array(n);
     for (let j = 0; j < n; j++) {
       const w = random() < 0.5 ? -1 : 1;
@@ -5204,7 +5208,7 @@ function inflateParameterCIAroundCenter(ci, factor) {
   return { ...ci, coeffs, params };
 }
 
-function chooseParameterCI(fitFn, xs, ys, predict, exactOrPlainCI, { iterations = 150, seed = RNG_SEED } = {}) {
+function* chooseParameterCISteps(fitFn, xs, ys, predict, exactOrPlainCI, { iterations = 150, seed = RNG_SEED } = {}) {
   const n = xs.length;
   if (n < 8) return exactOrPlainCI; // too little data for DW/White to mean anything
   const residuals = xs.map((x, i) => ys[i] - predict(x));
@@ -5218,7 +5222,7 @@ function chooseParameterCI(fitFn, xs, ys, predict, exactOrPlainCI, { iterations 
       const ord = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
       bxs = ord.map(i => xs[i]); bys = ord.map(i => ys[i]); bres = ord.map(i => residuals[i]);
     }
-    const ci = movingBlockBootstrapParameterCI(fitFn, bxs, bys, { iterations, seed });
+    const ci = yield* movingBlockBootstrapParameterCISteps(fitFn, bxs, bys, { iterations, seed });
     if (ci) {
       // Debiased BEFORE either correction uses it -- both were calibrated
       // against the true generating phi, and feeding them the raw,
@@ -5246,11 +5250,20 @@ function chooseParameterCI(fitFn, xs, ys, predict, exactOrPlainCI, { iterations 
       return { ...corrected, ar1Floor, gateReason: 'autocorrelated residuals (Durbin-Watson)' };
     }
   } else if (wt && wt.pValue < GATE_P_VALUE) {
-    const ci = wildBootstrapParameterCI(fitFn, xs, ys, predict, { iterations, seed });
+    const ci = yield* wildBootstrapParameterCISteps(fitFn, xs, ys, predict, { iterations, seed });
     if (ci) return { ...ci, gateReason: 'heteroscedastic residuals (White\'s test)' };
   }
   return exactOrPlainCI;
 }
+
+// Each bootstrap and the CI-method gate are generators that yield after every resample, so the page can run
+// them in small time slices and stay responsive (text can be selected/copied while a CI is computing).
+// These wrappers drain a generator in one go and keep the original synchronous API for everything else.
+function runSteps(gen) { let r; while (!(r = gen.next()).done); return r.value; }
+function bootstrapParameterCI(...a) { return runSteps(bootstrapParameterCISteps(...a)); }
+function movingBlockBootstrapParameterCI(...a) { return runSteps(movingBlockBootstrapParameterCISteps(...a)); }
+function wildBootstrapParameterCI(...a) { return runSteps(wildBootstrapParameterCISteps(...a)); }
+function chooseParameterCI(...a) { return runSteps(chooseParameterCISteps(...a)); }
 
 // Plain-text rendering of a bootstrapParameterCI() result, for the /regression
 // page and any CLI output. Returns '' (not a blank line) when ci is null, so
@@ -7039,7 +7052,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  runSteps, bootstrapParameterCISteps, chooseParameterCISteps, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,

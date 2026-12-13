@@ -1089,14 +1089,33 @@ function formatFitEquation(fit) {
 // that baseline when the fit's own residuals actually fail Durbin-Watson or
 // White's test (see the gate's comment in regression.js) — a well-behaved
 // fit gets exactly the same CI as before this gate was added.
-function ciBlock(ciJob, xs, ys) {
+// Same computation as before, but as a generator that yields after each bootstrap resample, so
+// runSliced() below can run it in ~30 ms slices and keep the page responsive.
+function* ciBlockSteps(ciJob, xs, ys) {
   try {
-    const baseline = ciJob.exactCi || Regression.bootstrapParameterCI(ciJob.fitFn, xs, ys, ciJob.opts);
-    const chosen = Regression.chooseParameterCI(ciJob.fitFn, xs, ys, ciJob.predict, baseline, ciJob.opts);
+    const baseline = ciJob.exactCi || (yield* Regression.bootstrapParameterCISteps(ciJob.fitFn, xs, ys, ciJob.opts));
+    const chosen = yield* Regression.chooseParameterCISteps(ciJob.fitFn, xs, ys, ciJob.predict, baseline, ciJob.opts);
     return Regression.formatParameterCIs(chosen);
   } catch (e) {
     return '';
   }
+}
+// Drives a generator in short slices, handing the browser back between slices so the user can still
+// select and copy text (or click) while a confidence interval is computing. onProgress gets the latest
+// yielded value (0..1 within the current bootstrap); stale() lets a newer run cancel this one.
+function runSliced(gen, { onProgress, onDone, stale, sliceMs = 30 }) {
+  const slice = () => {
+    if (stale()) return;
+    const stop = performance.now() + sliceMs;
+    let r;
+    try {
+      do { r = gen.next(); } while (!r.done && performance.now() < stop);
+    } catch (e) { if (!stale()) onDone(''); return; }
+    if (r.done) { onDone(r.value); return; }
+    if (onProgress) onProgress(r.value);
+    setTimeout(slice, 0);
+  };
+  setTimeout(slice, 20); // lets the browser paint the base result first
 }
 
 // Shows the fit/chart the instant it's ready, THEN computes the (slower)
@@ -1136,13 +1155,18 @@ function renderWithCI(baseText, ciJob, xs, ys) {
     return;
   }
   const runToken = ++ciRunToken;
-  resultsEl.textContent = baseText + (ciJob ? '\n\n  Computing 95% confidence intervals…' : '');
-  if (!ciJob) return;
-  setTimeout(() => {
-    if (runToken !== ciRunToken) return;
-    const ciText = ciBlock(ciJob, xs, ys);
-    resultsEl.textContent = baseText + (ciText || '\n\n  (confidence interval unavailable for this fit)');
-  }, 20);
+  if (!ciJob) { resultsEl.textContent = baseText; return; }
+  // The CI text lives in its own span, so the base text node is never touched while the CI computes
+  // or when it arrives: a selection made in the fit summary survives. The CI runs in short slices
+  // (see runSliced), so selecting and copying also works WHILE it is running.
+  resultsEl.textContent = baseText;
+  const ciSpan = document.createElement('span');
+  ciSpan.textContent = '\n\n  Computing 95% confidence intervals…';
+  resultsEl.appendChild(ciSpan);
+  runSliced(ciBlockSteps(ciJob, xs, ys), {
+    stale: () => runToken !== ciRunToken,
+    onDone: ciText => { ciSpan.textContent = ciText || '\n\n  (confidence interval unavailable for this fit)'; }
+  });
 }
 
 // Auto-selection can land on any candidate type, including the expensive
@@ -1627,8 +1651,10 @@ document.getElementById('runBtn').addEventListener('click', () => {
     }
   }
 
+  // Declared before the log-loss branch: residualDiagnosticsText() reads ciJob, and that branch returns early.
+  // (Declaring it later, after the branch, threw "Cannot access 'ciJob' before initialization" and left the page text unchanged.)
+  let ciJob = null;
   if (useLogLoss) {
-    let ciJob = null;
     try {
       const fit = Regression.fitLogisticProbability(xs, ys);
       const autoNote = metric === 'auto'
@@ -1657,7 +1683,6 @@ document.getElementById('runBtn').addEventListener('click', () => {
     return;
   }
 
-  let ciJob = null;
   if (modelType === 'auto') {
     try {
       // Model TYPE selection and the FINAL fit both change together with

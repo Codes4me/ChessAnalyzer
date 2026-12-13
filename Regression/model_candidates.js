@@ -163,7 +163,11 @@ const RegressionLib = (typeof module !== 'undefined' && module.exports) ? requir
 const CANDIDATES = [
   { name: 'quadratic (degree 2)', params: 3, minFit: 3, fit: (xs, ys) => RegressionLib.runRegression(xs, ys, { degree: 2 }) },
   { name: 'S-curve (logistic)', params: 3, minFit: 3, fit: (xs, ys) => RegressionLib.fitLogisticCurve(xs, ys) },
-  { name: 'exponential', params: 2, minFit: 2, fit: (xs, ys) => RegressionLib.fitExponential(xs, ys) },
+  // 'exponential' removed from Auto's pool at the user's request (2026-12): on bounded scores it kept being
+  // chosen although it grows without limit. Measured beforehand (held-out R2, loose truth-equals-model rule):
+  // +0.026 synthetic, +0.005 dated real series, -0.010 on datasets/data.txt. NOTE the older comment above:
+  // removing it together with 'linear (degree 1)' once hurt (0.9224 -> 0.9040), so re-check the pool after
+  // changes. fitExponential itself is still available as a manual model type.
   // 'exponential with offset' swapped out for 'logarithmic' after a real-corpus
   // check (datasets/data.txt, 43 scorable datasets): trimmed-average held-out
   // R² went 0.8680 -> 0.8690 with the swap, only 2 of 43 datasets changed
