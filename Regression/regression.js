@@ -2864,21 +2864,51 @@ function fitPersistenceDrift(xs, ys) {
 // "constant = mean / median / last value / a fixed number" -- the flat predictions an
 // analyst reaches for when there is no real trend. Combine with the page's "Fit rows"
 // window for "mean of the last 20 rows". r2 is against the mean (0 = as good as the mean).
+// "mean, or 0 when the mean can't be told from 0": an expected-regret choice between predicting the
+// mean and predicting 0. Two states, 50/50 prior: the true mean is 0, or it is the measured mean m.
+//   predict the mean -> regret se^2 if the truth is 0 (m is then just noise), 0 otherwise;
+//   predict 0        -> regret 0 if the truth is 0, m^2 - se^2 otherwise.
+// P(truth is 0) comes from a Bayes factor with a unit-information prior,
+//   BF01 = sqrt(1+n) * exp(-t^2 * n / (2(n+1))),  t = m / se.
+// Predict 0 when P0 * se^2 > (1 - P0) * (m^2 - se^2). Backtested on 329 real series (error of the held-out mean
+// vs the plain mean, 0.89-0.93 on time splits and random splits, 5 splits) and 0.2-0.5 on the motion files
+// (velocity/acceleration channels centred on 0); it never fires on the dated series and is within 1.00-1.08
+// on the other tables, where it fires on only a few series. Evidence is mainly from one data family (signals
+// that oscillate around 0), so it is an option, not the default for "mean".
+function meanOrZeroDecision(ys) {
+  const n = ys.length;
+  const m = ys.reduce((a, v) => a + v, 0) / n;
+  if (n < 3) return { c: m, zero: false, p0: null, mean: m };
+  const sd = Math.sqrt(ys.reduce((a, v) => a + (v - m) ** 2, 0) / (n - 1));
+  if (!(sd > 0)) return { c: m, zero: m === 0, p0: m === 0 ? 1 : 0, mean: m };
+  const se = sd / Math.sqrt(n), t = m / se;
+  const bf01 = Math.sqrt(1 + n) * Math.exp(-t * t * n / (2 * (n + 1)));
+  const p0 = bf01 / (1 + bf01);
+  const zero = p0 * se * se > (1 - p0) * (m * m - se * se);
+  return { c: zero ? 0 : m, zero, p0, mean: m };
+}
+
 function fitConstantStat(xs, ys, { stat = 'mean', value = 0 } = {}) {
   const n = ys.length;
   if (n < 1) throw new Error('A constant fit needs at least 1 row.');
   let c;
+  let decision = null;
   if (stat === 'mean') c = ys.reduce((a, v) => a + v, 0) / n;
+  else if (stat === 'mean-or-zero') { decision = meanOrZeroDecision(ys); c = decision.c; }
   else if (stat === 'median') { const s = [...ys].sort((a, b) => a - b), m = n >> 1; c = n % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
   else if (stat === 'last') c = ys[n - 1];
   else if (stat === 'fixed') { c = Number(value); if (!Number.isFinite(c)) throw new Error('Type the fixed number to predict.'); }
-  else throw new Error(`Unknown constant type "${stat}" (use mean, median, last or fixed).`);
+  else throw new Error(`Unknown constant type "${stat}" (use mean, mean-or-zero, median, last or fixed).`);
   const mean = ys.reduce((a, v) => a + v, 0) / n;
   const sse = ys.reduce((a, v) => a + (v - c) ** 2, 0), sst = ys.reduce((a, v) => a + (v - mean) ** 2, 0);
   const r2 = sst === 0 ? (sse === 0 ? 1 : 0) : 1 - sse / sst;
-  return { type: 'constant-stat', stat, c, n, r2, predict: () => c };
+  return { type: 'constant-stat', stat, c, n, r2, decision, predict: () => c };
 }
 function formatConstantStatEquation(fit) {
+  if (fit.stat === 'mean-or-zero' && fit.decision) {
+    const d = fit.decision, pct = d.p0 === null ? '' : `; chance the true mean is 0: ${(100 * d.p0).toFixed(0)}%`;
+    return `y = ${fmtCoef(fit.c)}  (${d.zero ? `0, because the mean of the rows used (${fmtCoef(d.mean)}) can't be told from 0` : 'mean of the rows used, kept because it is clearly not 0'}${pct}; ${fit.n} row${fit.n === 1 ? '' : 's'}; held constant for every x)`;
+  }
   const what = { mean: 'mean of the rows used', median: 'median of the rows used', last: 'last value', fixed: 'fixed number' }[fit.stat] || fit.stat;
   return `y = ${fmtCoef(fit.c)}  (${what}, ${fit.n} row${fit.n === 1 ? '' : 's'}; held constant for every x)`;
 }
@@ -2955,6 +2985,7 @@ function parseConstantText(txt) {
   const t = String(txt).toLowerCase().trim();
   if (/\bmedian\b/.test(t)) return { stat: 'median', value: null };
   if (/\blast\s+value\b|\blast\b(?!\s+\d)/.test(t) && !/\bmean\b/.test(t)) return { stat: 'last', value: null };
+  if (/\bmean\b.*\b(or|else)\b.*\b(0|zero)\b|\bzero[- ]aware\b/.test(t)) return { stat: 'mean-or-zero', value: null };
   if (/\bmean\b|\baverage\b/.test(t)) return { stat: 'mean', value: null };
   const num = Number(t.split(/\s+/)[0]);
   if (Number.isFinite(num)) return { stat: 'fixed', value: num };
@@ -5795,8 +5826,17 @@ function chiSquareCDFSimple(x, k) {
 function whiteTest(xs, residuals) {
   const n = residuals.length;
   if (n < 8) return null;
-  const X = xs.map(x => [x, x * x]);
-  const y = residuals.map(e => e * e);
+  // R^2 of a regression on [1, x, x^2] is the same for any straight-line rescaling of x (same column
+  // space), so centring and scaling x to [-1, 1] changes nothing in exact arithmetic. It only keeps the
+  // normal equations well conditioned: with raw x near 1e6 or more the old version drifted (LM 11.55 -> 11.38,
+  // false alarms 7.0% -> 2.8% at an offset of 1e6). The squared residuals are scaled to mean 1 for the same reason.
+  let lo = Infinity, hi = -Infinity;
+  for (const x of xs) { if (x < lo) lo = x; if (x > hi) hi = x; }
+  const mid = (lo + hi) / 2, half = (hi - lo) / 2 || 1;
+  const X = xs.map(x => { const z = (x - mid) / half; return [z, z * z]; });
+  const meanSq = residuals.reduce((a, e) => a + e * e, 0) / n;
+  if (!(meanSq > 0)) return { LM: 0, pValue: 1 }; // exactly zero residuals: nothing to test
+  const y = residuals.map(e => (e * e) / meanSq);
   let fit;
   try { fit = fitMultiLinear(X, y); } catch (e) { return null; }
   const LM = n * Math.max(0, fit.r2);
@@ -6974,7 +7014,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  fitConstantStat, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
