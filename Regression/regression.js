@@ -2192,31 +2192,33 @@ function formatReciprocalEquation({ a, b }) {
 // Now: scan frequencies from 0.25 to 12 cycles across the data in steps of
 // 0.05, solve the line fit at each, then polish the best one by golden-section
 // search. `iters` and `lr` are accepted for compatibility and ignored.
-function fitSinusoidal(xs, ys, { iters, lr } = {}) {
+function fitSinusoidal(xs, ys, { iters, lr, trend = false } = {}) {
   const n = xs.length;
-  if (n < 4) throw new Error('Need at least 4 data points to fit a sinusoidal curve.');
+  if (n < (trend ? 5 : 4)) throw new Error(`Need at least ${trend ? 5 : 4} data points to fit a sinusoidal curve${trend ? ' with a straight-line term' : ''}.`);
   const mean = arr => arr.reduce((s, v) => s + v, 0) / arr.length;
   const xMean = mean(xs), yMean = mean(ys);
   const xc = xs.map(x => x - xMean);
   const span = arrayMax(xs) - arrayMin(xs);
   if (!(span > 0)) throw new Error('Every X value is identical — cannot fit a sinusoidal curve.');
-  let ssTot = 0;
-  for (const y of ys) ssTot += (y - yMean) ** 2;
+  const xScale = span / 2; // keeps the straight-line column the same size as the sin/cos columns
+  const k = trend ? 4 : 3;
 
-  // Least squares for one frequency w; returns { sse, A, B, d } or null when the 3x3 system is singular.
+  // Least squares for one frequency w. Columns: sin(w x), cos(w x), 1 (and x when trend = true).
+  // Returns { sse, A, B, d, e } or null when the system is singular.
   const solveAt = w => {
-    let ss = 0, sc = 0, s1 = 0, cc = 0, c1 = 0, ysn = 0, ycs = 0, y1 = 0;
+    const M = Array.from({ length: k }, () => new Array(k).fill(0)), v = new Array(k).fill(0);
     for (let i = 0; i < n; i++) {
-      const sn = Math.sin(w * xc[i]), cs = Math.cos(w * xc[i]), y = ys[i];
-      ss += sn * sn; sc += sn * cs; s1 += sn; cc += cs * cs; c1 += cs; ysn += sn * y; ycs += cs * y; y1 += y;
+      const row = [Math.sin(w * xc[i]), Math.cos(w * xc[i]), 1];
+      if (trend) row.push(xc[i] / xScale);
+      for (let a = 0; a < k; a++) { for (let b = 0; b < k; b++) M[a][b] += row[a] * row[b]; v[a] += row[a] * ys[i]; }
     }
     let sol;
-    try { sol = solveLinearSystem([[ss, sc, s1], [sc, cc, c1], [s1, c1, n]], [ysn, ycs, y1]); } catch (e) { return null; }
+    try { sol = solveLinearSystem(M, v); } catch (e) { return null; }
     if (!sol || !sol.every(Number.isFinite)) return null;
-    const [A, B, d] = sol;
+    const [A, B, d] = sol, e = trend ? sol[3] / xScale : 0;
     let sse = 0;
-    for (let i = 0; i < n; i++) sse += (ys[i] - (A * Math.sin(w * xc[i]) + B * Math.cos(w * xc[i]) + d)) ** 2;
-    return { sse, A, B, d, w };
+    for (let i = 0; i < n; i++) sse += (ys[i] - (A * Math.sin(w * xc[i]) + B * Math.cos(w * xc[i]) + d + e * xc[i])) ** 2;
+    return { sse, A, B, d, e, w };
   };
 
   const wOf = cycles => 2 * Math.PI * cycles / span;
@@ -2232,23 +2234,31 @@ function fitSinusoidal(xs, ys, { iters, lr } = {}) {
   let lo = Math.max(0.05, best.cyc - STEP), hi = best.cyc + STEP;
   const g = (Math.sqrt(5) - 1) / 2;
   let x1 = hi - g * (hi - lo), x2 = lo + g * (hi - lo), f1 = solveAt(wOf(x1)), f2 = solveAt(wOf(x2));
-  for (let k = 0; k < 40 && f1 && f2; k++) {
+  for (let it = 0; it < 40 && f1 && f2; it++) {
     if (f1.sse < f2.sse) { hi = x2; x2 = x1; f2 = f1; x1 = hi - g * (hi - lo); f1 = solveAt(wOf(x1)); }
     else { lo = x1; x1 = x2; f1 = f2; x2 = lo + g * (hi - lo); f2 = solveAt(wOf(x2)); }
   }
   for (const f of [f1, f2]) if (f && f.sse < best.sse) best = f;
 
-  const a = Math.hypot(best.A, best.B), c0 = Math.atan2(best.B, best.A), b = best.w, d = best.d;
-  // y = A sin(w*(x-xMean)) + B cos(w*(x-xMean)) + d = a sin(w*x + c0 - w*xMean) + d
+  const a = Math.hypot(best.A, best.B), c0 = Math.atan2(best.B, best.A), b = best.w, d = best.d, e = best.e;
+  // y = A sin(w*(x-xMean)) + B cos(w*(x-xMean)) + d + e*(x-xMean)
+  //   = a sin(w*x + c0 - w*xMean) + (d - e*xMean) + e*x
   const c = c0 - b * xMean;
-  const predict = x => a * Math.sin(b * x + c) + d;
-  return { type: 'sinusoidal', a, b, c, d, r2: computeR2(xs, ys, predict), predict };
+  const intercept = d - e * xMean;
+  const predict = trend ? (x => a * Math.sin(b * x + c) + intercept + e * x) : (x => a * Math.sin(b * x + c) + d);
+  const out = { type: 'sinusoidal', a, b, c, d: trend ? intercept : d, r2: computeR2(xs, ys, predict), predict };
+  if (trend) out.e = e; // slope of the straight-line term
+  return out;
 }
+// Sine plus a straight line: y = a*sin(b*x + c) + d + e*x. Same frequency search; the line lets it follow a
+// seasonal pattern that also drifts up or down.
+function fitSinusoidalTrend(xs, ys, opts = {}) { return fitSinusoidal(xs, ys, { ...opts, trend: true }); }
 
-function formatSinusoidalEquation({ a, b, c, d }) {
+function formatSinusoidalEquation({ a, b, c, d, e }) {
   const cSign = c >= 0 ? '+' : '-';
   const dSign = d >= 0 ? '+' : '-';
-  return `${fmtCoef(a)} * sin(${fmtCoef(b)}*x ${cSign} ${fmtCoef(Math.abs(c))}) ${dSign} ${fmtCoef(Math.abs(d))}`;
+  const line = (e !== undefined && e !== null) ? ` ${e >= 0 ? '+' : '-'} ${fmtCoef(Math.abs(e))}*x` : '';
+  return `${fmtCoef(a)} * sin(${fmtCoef(b)}*x ${cSign} ${fmtCoef(Math.abs(c))}) ${dSign} ${fmtCoef(Math.abs(d))}${line}`;
 }
 
 // The three fits below are all still straight lines (y = slope*x + intercept)
@@ -7101,7 +7111,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  runSteps, bootstrapParameterCISteps, chooseParameterCISteps, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  previousYByX, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,

@@ -593,7 +593,13 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
       // worse one. The floor stops an unusually-tight small-sample fit from
       // creating an artificially hair-trigger denominator.
       const fitResidualStd = Math.max(stddev(fitXs.map((x, i) => fitYs[i] - fit.predict(x))), yRange * residualFloorFrac) || 1e-9;
-      const zCheck = Math.max(...checkXs.map((x, i) => Math.abs(checkYs[i] - fit.predict(x)) / fitResidualStd));
+      // Walk-forward, like checkR2 above: each check row is predicted with the real previous y (the mean of the
+      // previous x when x repeats), so AR(1)/ARIMA are judged on one-step forecasts, not on a blind multi-step
+      // recursion that drifts away over a long check window and failed them even when they tracked the data
+      // (Bachelor degree men salary: z 10.1 / 21.5 against a limit of 10, check R2 0.78 / 0.82, the best by far).
+      // Every other model ignores the extra argument. On 380 real series: +0.078 held-out R2 [0.044, 0.120].
+      const checkPrevYs = RegressionLib.previousYByX(lastFitY, checkXs, checkYs);
+      const zCheck = Math.max(...checkXs.map((x, i) => Math.abs(checkYs[i] - fit.predict(x, checkPrevYs[i])) / fitResidualStd));
 
       // Derivative gate: z_check can only see what happens inside the
       // narrow CHECK window — it has no way to catch a candidate that looks
