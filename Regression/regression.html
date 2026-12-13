@@ -106,6 +106,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
     <option value="power">Power: y = a*x^b</option>
     <option value="logarithmic">Logarithmic: y = a*ln(x) + b</option>
     <option value="sinusoidal">Sinusoidal: y = a*sin(bx + c) + d</option>
+    <option value="sinusoidal-trend">Sinusoidal plus a straight line: y = a*sin(bx + c) + d + e*x</option>
     <option value="logistic-curve">S-curve: y = a / (1 + e^(-(bx + c)))</option>
     <option value="logistic-offset">S-curve with offset: y = a / (1 + e^(-(bx + c))) + d</option>
     <option value="exp-offset">Exponential with offset: y = a*e^(bx) + c</option>
@@ -1071,6 +1072,7 @@ function formatFitEquation(fit) {
     case 'logarithmic': return Regression.formatLogarithmicEquation(fit);
     case 'reciprocal': return Regression.formatReciprocalEquation(fit);
     case 'sinusoidal': return Regression.formatSinusoidalEquation(fit);
+    case 'sinusoidal-trend': return Regression.formatSinusoidalEquation(fit);
     case 'theil-sen': case 'ransac': case 'huber':
     case 'lms': case 'lts': case 'tukey-biweight': case 'andrews-sine':
       return Regression.formatLinearEquation(fit);
@@ -1967,6 +1969,19 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `  y = ${Regression.formatLogarithmicEquation(fit)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: Regression.fitLogarithmic, predict: fit.predict, exactCi: fit.ci };
+      plotScatter(fit.predict);
+    } catch (e) {
+      out = titlePrefix + 'Error: ' + e.message;
+    }
+  } else if (modelType === 'sinusoidal-trend') {
+    try {
+      const fit = Regression.fitSinusoidalTrend(xs, ys);
+      out = titlePrefix +
+            `Sinusoidal plus a straight line\n` +
+            `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
+            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
+            (fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '');
+      ciJob = { fitFn: (rxs, rys) => Regression.fitSinusoidalTrend(rxs, rys), predict: fit.predict };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;

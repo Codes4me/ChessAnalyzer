@@ -2181,6 +2181,13 @@ function formatReciprocalEquation({ a, b }) {
   return `${fmtCoef(a)} / x ${sign} ${fmtCoef(Math.abs(b))}`;
 }
 
+// With the straight-line term, the line's total rise or fall across the data is limited to this many times the
+// data's y-range (the sine is re-fitted with the slope held at the limit when the free fit goes beyond it).
+// Held-out backtest (373 real series, fit on 70%, score last 30%; mean change in R2 vs plain sine, floored at -1):
+// no limit +0.018, cap 1 +0.034, cap 0.5 +0.042, cap 0.3 +0.044 [0.000, 0.086], cap 0.2 +0.011, cap 0.1 -0.011.
+// An unlimited line can run away on short series (e.g. Rain POE 0.0 -> -24, pop vs gov seats 0.05 -> -148).
+const SINE_LINE_MAX_DRIFT = 0.3;
+
 // Fits y = a*sin(b*x + c) + d — a repeating wave: a = height above/below the
 // midline, b = how fast it cycles, c = how far it's shifted sideways, d =
 // the midline itself.
@@ -2192,7 +2199,7 @@ function formatReciprocalEquation({ a, b }) {
 // Now: scan frequencies from 0.25 to 12 cycles across the data in steps of
 // 0.05, solve the line fit at each, then polish the best one by golden-section
 // search. `iters` and `lr` are accepted for compatibility and ignored.
-function fitSinusoidal(xs, ys, { iters, lr, trend = false } = {}) {
+function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_MAX_DRIFT } = {}) {
   const n = xs.length;
   if (n < (trend ? 5 : 4)) throw new Error(`Need at least ${trend ? 5 : 4} data points to fit a sinusoidal curve${trend ? ' with a straight-line term' : ''}.`);
   const mean = arr => arr.reduce((s, v) => s + v, 0) / arr.length;
@@ -2201,6 +2208,9 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false } = {}) {
   const span = arrayMax(xs) - arrayMin(xs);
   if (!(span > 0)) throw new Error('Every X value is identical — cannot fit a sinusoidal curve.');
   const xScale = span / 2; // keeps the straight-line column the same size as the sin/cos columns
+  let yLo = Infinity, yHi = -Infinity;
+  for (const y of ys) { if (y < yLo) yLo = y; if (y > yHi) yHi = y; }
+  const yRange = yHi - yLo;
   const k = trend ? 4 : 3;
 
   // Least squares for one frequency w. Columns: sin(w x), cos(w x), 1 (and x when trend = true).
@@ -2215,10 +2225,27 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false } = {}) {
     let sol;
     try { sol = solveLinearSystem(M, v); } catch (e) { return null; }
     if (!sol || !sol.every(Number.isFinite)) return null;
-    const [A, B, d] = sol, e = trend ? sol[3] / xScale : 0;
+    let [A, B, d] = sol, e = trend ? sol[3] / xScale : 0;
+    let capped = false;
+    if (trend && Number.isFinite(maxDrift) && yRange > 0) {
+      const lim = maxDrift * yRange / span;
+      if (Math.abs(e) > lim) {
+        // hold the slope at the limit and re-solve the sine and midline on y - e*x
+        e = Math.sign(e) * lim; capped = true;
+        const M3 = Array.from({ length: 3 }, () => new Array(3).fill(0)), v3 = [0, 0, 0];
+        for (let i = 0; i < n; i++) {
+          const row = [Math.sin(w * xc[i]), Math.cos(w * xc[i]), 1], t = ys[i] - e * xc[i];
+          for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) M3[a][b] += row[a] * row[b]; v3[a] += row[a] * t; }
+        }
+        let s3;
+        try { s3 = solveLinearSystem(M3, v3); } catch (err) { return null; }
+        if (!s3 || !s3.every(Number.isFinite)) return null;
+        [A, B, d] = s3;
+      }
+    }
     let sse = 0;
     for (let i = 0; i < n; i++) sse += (ys[i] - (A * Math.sin(w * xc[i]) + B * Math.cos(w * xc[i]) + d + e * xc[i])) ** 2;
-    return { sse, A, B, d, e, w };
+    return { sse, A, B, d, e, w, capped };
   };
 
   const wOf = cycles => 2 * Math.PI * cycles / span;
@@ -2247,7 +2274,7 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false } = {}) {
   const intercept = d - e * xMean;
   const predict = trend ? (x => a * Math.sin(b * x + c) + intercept + e * x) : (x => a * Math.sin(b * x + c) + d);
   const out = { type: 'sinusoidal', a, b, c, d: trend ? intercept : d, r2: computeR2(xs, ys, predict), predict };
-  if (trend) out.e = e; // slope of the straight-line term
+  if (trend) { out.e = e; out.driftCapped = !!best.capped; } // slope of the straight-line term; capped = held at the limit
   return out;
 }
 // Sine plus a straight line: y = a*sin(b*x + c) + d + e*x. Same frequency search; the line lets it follow a
