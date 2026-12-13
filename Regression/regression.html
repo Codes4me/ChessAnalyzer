@@ -179,6 +179,9 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <span id="timeSeriesOnlyGroup" style="display:none" title="Drops model shapes whose fit depends on the X column's absolute value (logarithmic, power, power with offset) — these need X=0 to mean something specific, which isn't true for a time series with an arbitrary starting point (e.g. row number, or year with no natural year zero). Leaves in everything that only cares about X's order/spacing (quadratic, S-curve, exponential, Theil-Sen, RANSAC, AR(1), ARIMA).">
     <label><input type="checkbox" id="timeSeriesOnlyChk" style="width:auto;margin-right:4px;">Time series only (exclude models that need an absolute X origin)</label>
   </span>
+  <span id="noTimeSeriesModelsGroup" style="display:none" title="Drops the models that forecast from the previous Y value (AR(1), ARIMA). They use the ROW ORDER of Y, not the X column, so with this checked Auto only chooses among curve shapes in X (quadratic, S-curve, exponential, logarithmic, power, power with offset, Theil-Sen). Applies to Auto and Auto switch. Separate from &quot;Time series only&quot; above, which drops the shapes that need an absolute X origin.">
+    <label><input type="checkbox" id="noTimeSeriesModelsChk" style="width:auto;margin-right:4px;">Exclude time-series models (AR(1), ARIMA)</label>
+  </span>
   <span title="Replaces X with its rank (1, 2, 3...) before fitting, so the fit only trusts X's ORDER, not the actual numeric gaps between values. Use this when X is an ordinal scale — ranked categories (e.g. a 1-5 survey scale, place finished, tier) where the gap between rank 2 and 3 isn't necessarily the same 'size' as between 3 and 4. Disables &quot;Predict at X&quot;, since a new raw X value doesn't have a well-defined rank.">
     <label><input type="checkbox" id="ordinalXChk" style="width:auto;margin-right:4px;">X is ordinal (use rank order, ignore spacing)</label>
   </span>
@@ -395,6 +398,7 @@ function updateDegreeVisibility() {
   document.getElementById('fullDataGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('gateTestGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('timeSeriesOnlyGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
+  document.getElementById('noTimeSeriesModelsGroup').style.display = (modelType === 'auto' || modelType === 'auto-switch') ? 'inline' : 'none';
 
   // Multi-variable model types take several X columns from the multi-select
   // instead of the single X-column dropdown every other model type uses.
@@ -1727,9 +1731,11 @@ document.getElementById('runBtn').addEventListener('click', () => {
       // by a constant should never change which model looks best.
       const TIME_SERIES_UNSAFE_NAMES = ['logarithmic', 'power', 'power with offset'];
       const timeSeriesOnly = document.getElementById('timeSeriesOnlyChk').checked;
-      const basePool = timeSeriesOnly
-        ? ModelCandidates.CANDIDATES.filter(c => !TIME_SERIES_UNSAFE_NAMES.includes(c.name))
-        : ModelCandidates.CANDIDATES;
+      const noTsModels = document.getElementById('noTimeSeriesModelsChk').checked;
+      const isTsModel = c => /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name);
+      const basePool = ModelCandidates.CANDIDATES
+        .filter(c => !timeSeriesOnly || !TIME_SERIES_UNSAFE_NAMES.includes(c.name))
+        .filter(c => !noTsModels || !isTsModel(c));
       // With bounds set, every candidate is re-fit under the bounds, so
       // selection scores (and the final refit) all see the bounded model.
       const fullCandidatePool = boundsSpec
@@ -1795,9 +1801,11 @@ document.getElementById('runBtn').addEventListener('click', () => {
     }
   } else if (modelType === 'auto-switch') {
     try {
+      const noTsModels = document.getElementById('noTimeSeriesModelsChk').checked;
+      const switchBase = ModelCandidates.CANDIDATES.filter(c => !noTsModels || !/^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name));
       const candidatePool = boundsSpec
-        ? ModelCandidates.CANDIDATES.map(c => ({ ...c, fit: (fxs, fys) => Regression.constrainedFit((a, b) => c.fit(a, b), [fxs, fys], boundsSpec, { sequential: /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name) }) }))
-        : ModelCandidates.CANDIDATES;
+        ? switchBase.map(c => ({ ...c, fit: (fxs, fys) => Regression.constrainedFit((a, b) => c.fit(a, b), [fxs, fys], boundsSpec, { sequential: /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name) }) }))
+        : switchBase;
       const fit = ModelCandidates.fitInterpExtrapSwitch(xs, ys, { candidatePool, interpFit: (a, b) => Regression.fitInterpolationAuto(a, b) });
       out = titlePrefix +
             `Auto switch (c=${fit.c})\n` +
