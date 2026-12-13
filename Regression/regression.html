@@ -1554,7 +1554,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
 
     return `\n\n  Residual diagnostics:\n` +
            `    Shapiro-Wilk (H0: residuals are normal):        W=${sw.W.toFixed(4)}  p=${sw.pValue.toFixed(4)}${swFlag}${swCrossLine}${errDistText}\n` +
-           `    Durbin-Watson (H0: no residual autocorrelation): DW=${dw.dw.toFixed(4)}  p=${dw1.pValue.toFixed(4)} (one-sided, positive autocorrelation)${dwFlag}${dwCrossLine}${dwNote}` +
+           `    Durbin-Watson (H0: no residual autocorrelation): DW=${dw.dw.toFixed(4)}  p=${dw1.pValue.toFixed(4)} (one-sided, positive autocorrelation${dw1.twoOrders ? '; rows checked in x order and in file order, p doubled; flagged in ' + dw1.order + ' order' : ''})${dwFlag}${dwCrossLine}${dwNote}` +
            wtLine;
   }
 
