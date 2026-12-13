@@ -1361,22 +1361,37 @@ function computeR2FullVariance(allYs, testXs, testYs, predict) {
 // value passed for predicting row i is always from row i-1 or earlier,
 // never row i itself or anything later — by the time predict() is asked
 // about row i, row i's own true value hasn't been looked at yet.
+// Rows that share an x are simultaneous: the "previous real y" for a row is the mean of the most recent
+// EARLIER x (not another row at the same x), so a repeated x gets one forecast, matching how the
+// time-series fits now average y per x. With all-distinct x this is exactly the previous row, as before.
+function previousYByX(startY, testXs, testYs) {
+  const prev = new Array(testXs.length);
+  let prevMean = startY, groupStart = 0;
+  for (let i = 0; i < testXs.length; i++) {
+    if (i > 0 && testXs[i] !== testXs[i - 1]) {
+      let sum = 0; for (let j = groupStart; j < i; j++) sum += testYs[j];
+      prevMean = sum / (i - groupStart); groupStart = i;
+    }
+    prev[i] = prevMean;
+  }
+  return prev;
+}
 function computeR2Sequential(startY, testXs, testYs, predict) {
   const yMean = testYs.reduce((a, v) => a + v, 0) / testYs.length;
-  let ssRes = 0, ssTot = 0, prevY = startY;
+  const prevYs = previousYByX(startY, testXs, testYs);
+  let ssRes = 0, ssTot = 0;
   for (let i = 0; i < testXs.length; i++) {
-    ssRes += (testYs[i] - predict(testXs[i], prevY)) ** 2;
+    ssRes += (testYs[i] - predict(testXs[i], prevYs[i])) ** 2;
     ssTot += (testYs[i] - yMean) ** 2;
-    prevY = testYs[i];
   }
   return ssTot === 0 ? 1 : 1 - ssRes / ssTot;
 }
 function computeR2FullVarianceSequential(allYs, startY, testXs, testYs, predict) {
   const fullMean = allYs.reduce((a, v) => a + v, 0) / allYs.length;
-  let ssRes = 0, ssTot = 0, prevY = startY;
+  const prevYs = previousYByX(startY, testXs, testYs);
+  let ssRes = 0, ssTot = 0;
   for (let i = 0; i < testXs.length; i++) {
-    ssRes += (testYs[i] - predict(testXs[i], prevY)) ** 2;
-    prevY = testYs[i];
+    ssRes += (testYs[i] - predict(testXs[i], prevYs[i])) ** 2;
   }
   for (let i = 0; i < allYs.length; i++) ssTot += (allYs[i] - fullMean) ** 2;
   return ssTot === 0 ? 1 : 1 - ssRes / ssTot;
@@ -3050,7 +3065,39 @@ function formatPersistenceDriftEquation(fit) {
 // for every X within MAX_RECURSION_STEPS rows of the data.
 const MAX_RECURSION_STEPS = 20000;
 
+// The time-series models (AR(1), ARIMA) step along ROWS, so several rows at the same x used to count as
+// several time steps with no time between them, and the chart line picked an arbitrary row's one-step value
+// at each repeated x. When x repeats AND the per-x means look like a sequence (lag-1 autocorrelation of the
+// means, taken in x order, at least 0.3, with at least 4 distinct x), they now fit on ONE value per x: the mean
+// y at that x (groups kept in first-appearance order, so sorted input stays sorted). Otherwise, as before,
+// every row is a step. Backtest on 379 real series (Auto, 70/30 after sorting): collapsing ALWAYS helped
+// data.txt (+0.032 R2, e.g. Happiness over time -0.34 -> +0.21 via a better pick) but hurt table-like data
+// (-0.069), where AR(1) means nothing; this correlation rule collapses 20 of the 84 repeated-x series (4 of
+// the data.txt ones) and is neutral overall (-0.000 [-0.008, 0.008]; data.txt +0.011, tables -0.008).
+// Returns the input arrays untouched when every x is distinct or the means don't look sequential.
+const COLLAPSE_MIN_LAG1 = 0.3;
+function collapseRepeatedX(xs, ys) {
+  const seen = new Map(), outX = [], sums = [], counts = [];
+  for (let i = 0; i < xs.length; i++) {
+    let k = seen.get(xs[i]);
+    if (k === undefined) { k = outX.length; seen.set(xs[i], k); outX.push(xs[i]); sums.push(0); counts.push(0); }
+    sums[k] += ys[i]; counts[k]++;
+  }
+  if (outX.length === xs.length || outX.length < 4) return { xs, ys, collapsed: false };
+  const means = sums.map((v, k) => v / counts[k]);
+  // lag-1 autocorrelation of the per-x means in x order
+  const ord = outX.map((_, k) => k).sort((a, b) => outX[a] - outX[b]);
+  const g = ord.map(k => means[k]), mu = g.reduce((a, v) => a + v, 0) / g.length;
+  let num = 0, den = 0;
+  for (let i = 0; i < g.length; i++) { den += (g[i] - mu) ** 2; if (i) num += (g[i] - mu) * (g[i - 1] - mu); }
+  const r1 = den > 0 ? num / den : 0;
+  if (!(r1 >= COLLAPSE_MIN_LAG1)) return { xs, ys, collapsed: false };
+  return { xs: outX, ys: means, collapsed: true };
+}
+
+
 function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
+  ({ xs, ys } = collapseRepeatedX(xs, ys));
   const n = xs.length;
   if (n < 3) throw new Error('Need at least 3 data points for an AR(1) fit.');
   const yLag = ys.slice(0, -1), yNow = ys.slice(1);
@@ -3810,6 +3857,7 @@ function differenceOnceForARIMA(series) {
   return out;
 }
 function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
+  ({ xs, ys } = collapseRepeatedX(xs, ys)); // one value per x, see collapseRepeatedX
   const n = xs.length;
   const lastLevels = []; // last value of the k-times-differenced series (k=0..d-1), needed to integrate forecasts back up
   let series = ys.slice();
@@ -4063,6 +4111,7 @@ function formatARIMAEquation(fit) {
 // model is meant to be evaluated everywhere else.
 const ARIMA_AUTO_CONFIGS = [{ p: 1, d: 1, q: 0 }, { p: 0, d: 1, q: 1 }, { p: 1, d: 1, q: 1 }, { p: 2, d: 1, q: 0 }];
 function fitARIMAAuto(xs, ys) {
+  ({ xs, ys } = collapseRepeatedX(xs, ys));
   const n = xs.length;
   if (n < 12) throw new Error('Need at least 12 data points for ARIMA auto-selection.');
   const fitLen = Math.max(8, Math.floor(n * 0.7));
