@@ -183,6 +183,9 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <span id="noTimeSeriesModelsGroup" style="display:none" title="Drops the models that forecast from the previous Y value (AR(1), ARIMA). They use the ROW ORDER of Y, not the X column, so with this checked Auto only chooses among curve shapes in X (quadratic, S-curve, exponential, logarithmic, power, power with offset, Theil-Sen). Applies to Auto and Auto switch. Separate from &quot;Time series only&quot; above, which drops the shapes that need an absolute X origin.">
     <label><input type="checkbox" id="noTimeSeriesModelsChk" style="width:auto;margin-right:4px;">Exclude time-series models (AR(1), ARIMA)</label>
   </span>
+  <span id="alwaysSineGroup" style="display:none" title="By default the sine models switch to a flat mean (sinusoidal) or a straight line (sinusoidal plus a straight line) when the data show no clear wave, because a held-out backtest found that more accurate. Check this to always show the sine fit.">
+    <label><input type="checkbox" id="alwaysSineChk" style="width:auto;margin-right:4px;">Always show the sine fit</label>
+  </span>
   <span title="Replaces X with its rank (1, 2, 3...) before fitting, so the fit only trusts X's ORDER, not the actual numeric gaps between values. Use this when X is an ordinal scale — ranked categories (e.g. a 1-5 survey scale, place finished, tier) where the gap between rank 2 and 3 isn't necessarily the same 'size' as between 3 and 4. Disables &quot;Predict at X&quot;, since a new raw X value doesn't have a well-defined rank.">
     <label><input type="checkbox" id="ordinalXChk" style="width:auto;margin-right:4px;">X is ordinal (use rank order, ignore spacing)</label>
   </span>
@@ -400,6 +403,7 @@ function updateDegreeVisibility() {
   document.getElementById('gateTestGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('timeSeriesOnlyGroup').style.display = modelType === 'auto' ? 'inline' : 'none';
   document.getElementById('noTimeSeriesModelsGroup').style.display = (modelType === 'auto' || modelType === 'auto-switch') ? 'inline' : 'none';
+  document.getElementById('alwaysSineGroup').style.display = (modelType === 'sinusoidal' || modelType === 'sinusoidal-trend') ? 'inline' : 'none';
 
   // Multi-variable model types take several X columns from the multi-select
   // instead of the single X-column dropdown every other model type uses.
@@ -1978,12 +1982,14 @@ document.getElementById('runBtn').addEventListener('click', () => {
       const trend = modelType === 'sinusoidal-trend';
       const fit = trend ? Regression.fitSinusoidalTrend(xs, ys) : Regression.fitSinusoidal(xs, ys);
       const ev = Regression.sineWaveEvidence(xs, ys, fit, { trend });
-      if (ev.clear) {
+      const alwaysSine = document.getElementById('alwaysSineChk').checked;
+      if (ev.clear || alwaysSine) {
         out = titlePrefix +
               (trend ? `Sinusoidal plus a straight line\n` : `Sinusoidal\n`) +
               `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
               `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
-              (trend && fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '');
+              (trend && fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '') +
+              (!ev.clear ? `\n  (no clear wave: evidence ${ev.gain.toFixed(1)}, needs more than ${ev.needed.toFixed(1)}. Shown because "Always show the sine fit" is checked; unchecked, this would show ${trend ? 'a straight line' : 'a flat line at the mean'} instead.)` : '');
         ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit, trend), predict: fit.predict };
         plotScatter(fit.predict);
       } else {
