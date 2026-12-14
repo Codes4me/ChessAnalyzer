@@ -6364,11 +6364,19 @@ function fitRobustPolynomial(xs, ys, degree, distName, nu, iterations = 20) {
 // callers always get something usable back. `degree` must be the plain
 // fit's own polynomial degree (fitPolynomial/runRegression already expose
 // this as `fit.degree`).
+// Small straight-line fits use a much lower bar (ROBUST_REFIT_SMALL_LINE_DELTA_BIC): the usual max(14, n/4) bar almost
+// never fires below ~60 rows, so a few outliers drag a short OLS line. Held-out backtest on 373 real series (fit on 70%,
+// score the last 30%, mean R2 change vs the previous gate, floored at -1): bar 2 for lines with n < 60 gave +0.0061 on all
+// datasets [0.001, 0.015] and +0.0020 on data.txt alone [0.000, 0.006] (8 series changed, 7 better / 1 worse); simulation
+// (n = 20, 5% outliers): error vs OLS 0.39 instead of 0.93, and 1.00-1.02 on clean Gaussian data. Quadratic and higher
+// degrees keep the old bar: a looser bar lost 0.01 there.
+const ROBUST_REFIT_SMALL_LINE_DELTA_BIC = 2, ROBUST_REFIT_SMALL_LINE_MAX_N = 60;
 function maybeRobustRefit(fit, xs, ys, degree) {
   if (xs.length < 8) return { fit, switched: false };
+  const bar = (degree === 1 && xs.length < ROBUST_REFIT_SMALL_LINE_MAX_N) ? ROBUST_REFIT_SMALL_LINE_DELTA_BIC : robustRefitRawThreshold(xs.length);
   const residuals = xs.map((x, i) => ys[i] - fit.predict(x));
   const errDist = chooseErrorDistribution(residuals);
-  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < robustRefitRawThreshold(xs.length)) {
+  if (!errDist || errDist.best.name === 'Gaussian' || errDist.deltaBICvsGaussian < bar) {
     return { fit, switched: false };
   }
   const nu = errDist.best.name === 'Student-t' ? errDist.best.params.nu : null;
@@ -6377,7 +6385,7 @@ function maybeRobustRefit(fit, xs, ys, degree) {
   return {
     fit: refit,
     switched: true,
-    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${robustRefitRawThreshold(xs.length).toFixed(0)}-point bootstrap-confirmed bar) — refit via ${method} instead of OLS`,
+    reason: `${errDist.best.name} errors detected (ΔBIC=${errDist.deltaBICvsGaussian.toFixed(1)} vs Gaussian, >= the ${bar.toFixed(0)}-point bar${bar === ROBUST_REFIT_SMALL_LINE_DELTA_BIC ? ' for short straight-line fits' : ' confirmed by bootstrap'}) — refit via ${method} instead of OLS`,
   };
 }
 
