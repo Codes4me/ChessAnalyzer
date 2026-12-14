@@ -1973,28 +1973,38 @@ document.getElementById('runBtn').addEventListener('click', () => {
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
-  } else if (modelType === 'sinusoidal-trend') {
+  } else if (modelType === 'sinusoidal-trend' || modelType === 'sinusoidal') {
     try {
-      const fit = Regression.fitSinusoidalTrend(xs, ys);
-      out = titlePrefix +
-            `Sinusoidal plus a straight line\n` +
-            `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
-            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
-            (fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '');
-      ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit, true), predict: fit.predict };
-      plotScatter(fit.predict);
-    } catch (e) {
-      out = titlePrefix + 'Error: ' + e.message;
-    }
-  } else if (modelType === 'sinusoidal') {
-    try {
-      const fit = Regression.fitSinusoidal(xs, ys);
-      out = titlePrefix +
-            `Sinusoidal\n` +
-            `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
-            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
-      ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit), predict: fit.predict };
-      plotScatter(fit.predict);
+      const trend = modelType === 'sinusoidal-trend';
+      const fit = trend ? Regression.fitSinusoidalTrend(xs, ys) : Regression.fitSinusoidal(xs, ys);
+      const ev = Regression.sineWaveEvidence(xs, ys, fit, { trend });
+      if (ev.clear) {
+        out = titlePrefix +
+              (trend ? `Sinusoidal plus a straight line\n` : `Sinusoidal\n`) +
+              `  y = ${Regression.formatSinusoidalEquation(fit)}\n` +
+              `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
+              (trend && fit.driftCapped ? `\n  (the straight line was limited so it rises or falls by at most 0.3 x the data's y-range across the x values; without the limit it can run away outside the data)` : '');
+        ciJob = { fitFn: Regression.sinusoidalRefitFn(xs, ys, fit, trend), predict: fit.predict };
+        plotScatter(fit.predict);
+      } else {
+        // No clear wave: show the plain model instead (held-out backtest: +0.09 sine / +0.17 sine + line vs always using the sine).
+        const why = `No clear wave found (evidence ${ev.gain.toFixed(1)}, needs more than ${ev.needed.toFixed(1)}), so this shows ` +
+                    `${trend ? 'a straight line' : 'a flat line at the mean'} instead. The sine fit would have been:\n` +
+                    `    y = ${Regression.formatSinusoidalEquation(fit)}   (R² ${fit.r2.toFixed(4)})\n`;
+        if (trend) {
+          const line = Regression.runRegression(xs, ys, { degree: 1 });
+          out = titlePrefix + why +
+                `Linear regression\n  y = ${Regression.formatEquation(line.coeffs)}\n  R² (fit quality, 0-1): ${line.r2.toFixed(4)}`;
+          ciJob = { fitFn: (rxs, rys) => Regression.runRegression(rxs, rys, { degree: 1 }), predict: line.predict, exactCi: line.ci };
+          plotScatter(line.predict);
+        } else {
+          const flat = Regression.fitConstantStat(xs, ys, { stat: 'mean' });
+          out = titlePrefix + why +
+                `Constant (flat prediction, not a curve fit)\n  ${Regression.formatConstantStatEquation(flat)}\n` +
+                `  R² (0 = as good as the mean of these rows; negative = worse): ${flat.r2.toFixed(4)}`;
+          plotScatter(flat.predict);
+        }
+      }
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }

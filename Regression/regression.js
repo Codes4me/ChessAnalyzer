@@ -2287,6 +2287,25 @@ function fitSinusoidal(xs, ys, { iters, lr, trend = false, maxDrift = SINE_LINE_
 }
 // Sine plus a straight line: y = a*sin(b*x + c) + d + e*x. Same frequency search; the line lets it follow a
 // seasonal pattern that also drifts up or down.
+// Is there a clear wave? Compares the sine fit with the plain alternative (the mean for sine, a straight line for
+// sine + line) by the BIC-style evidence n*ln(SSE_plain / SSE_sine) against multiplier * 3 * ln(n) (the sine adds 3
+// parameters: amplitude, phase, frequency). The page falls back to the plain model when this is not met.
+// Held-out backtest (372 real series, fit on 70%, score last 30%, mean R2 change vs always using the sine, floored at -1):
+// multiplier 2: +0.077 (sine) / +0.147 (sine + line, scored against a line); 4: +0.087 / +0.167; 6: +0.098 / +0.168;
+// 8: +0.092 / +0.169; 12: +0.076 / +0.161; 16: +0.045 / +0.131. Flat from 4 to 10; 7 sits in the middle. On series where
+// the sine fits well on the whole dataset (R2 > 0.7) the gate is neutral to slightly positive (+0.01 to +0.03).
+const SINE_BIC_MULTIPLIER = 7;
+function sineWaveEvidence(xs, ys, fit, { trend = false, multiplier = SINE_BIC_MULTIPLIER } = {}) {
+  const n = xs.length;
+  let plain;
+  if (trend) plain = fitPolynomial(xs, ys, 1).predict;
+  else { const m = ys.reduce((a, v) => a + v, 0) / n; plain = () => m; }
+  let sseP = 0, sseS = 0;
+  for (let i = 0; i < n; i++) { sseP += (ys[i] - plain(xs[i])) ** 2; sseS += (ys[i] - fit.predict(xs[i])) ** 2; }
+  const gain = n * Math.log(Math.max(sseP, 1e-300) / Math.max(sseS, 1e-300));
+  const needed = multiplier * 3 * Math.log(n);
+  return { gain, needed, clear: gain > needed };
+}
 // CI refits: a fitFn that scans only +-2 cycles around the original fit's frequency (see fitSinusoidal's `near`).
 function sinusoidalRefitFn(xs, ys, fit, trend = false) {
   const span = arrayMax(xs) - arrayMin(xs);
@@ -7145,7 +7164,7 @@ const Regression = {
   fitTrimmedLogisticCurve,
   fitExponentialOffset, formatExponentialOffsetEquation,
   fitPower, formatPowerEquation,
-  sinusoidalRefitFn,
+  sinusoidalRefitFn, sineWaveEvidence,
   fitPowerOffset, formatPowerOffsetEquation,
   fitLogarithmic, formatLogarithmicEquation,
   fitReciprocal, formatReciprocalEquation,
