@@ -26,7 +26,8 @@
 // X values came out as that corrupted countdown, with only the first two,
 // 2026 and 2025.9167, being the real years anyone entered).
 function expandRanges(listContent) {
-  const normalized = listContent.replace(/,\s*\.\.\./g, '...');
+  // Commas on either side of the dots are optional: "16,...75", "16...,75" and "1,...,41" all mean the same as "16...75".
+  const normalized = listContent.replace(/,\s*\.\.\./g, '...').replace(/\.\.\.\s*,/g, '...');
   const NUM = '-?\\d+(?:\\.\\d+)?';
   const rangeRe = new RegExp(`(?:(${NUM})\\s*,\\s*)?(${NUM})\\s*\\.\\.\\.\\s*(${NUM})`, 'g');
   return normalized.replace(rangeRe, (fullMatch, startStr, secondStr, endStr) => {
