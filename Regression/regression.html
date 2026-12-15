@@ -726,7 +726,7 @@ function drawScatter(xs, ys, predictFn, logX, logY) {
   canvas.style.display = 'block';
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0,0,canvas.width,canvas.height);
-  const pad = 56;
+  const pad = 56;   // top / bottom margin
 
   const xRange = logX ? logAxisRange(Regression.arrayMin(xs), Regression.arrayMax(xs))
     : (intervalAxisRange(Regression.arrayMin(xs), Regression.arrayMax(xs), xs) || niceAxisRange(Regression.arrayMin(xs), Regression.arrayMax(xs)));
@@ -739,16 +739,23 @@ function drawScatter(xs, ys, predictFn, logX, logY) {
   const formatX = logX ? formatLogTick : (v => formatAxisValue(v, decimalsNeeded(xRange.step)));
   const formatY = logY ? formatLogTick : (v => formatAxisValue(v, decimalsNeeded(yRange.step)));
 
+  // Left / right margins grow to fit the widest tick labels (a fixed 56px cut off long labels such as
+  // "1,200,000" or "-0.0125" on the Y axis, and the first / last X labels when they are wide).
+  ctx.font = '14px sans-serif';
+  const widest = (ticks, fmt) => ticks.reduce((m, v) => Math.max(m, ctx.measureText(fmt(v)).width), 0);
+  const padL = Math.min(Math.ceil(Math.max(pad, widest(yTicks, formatY) + 14, widest(xTicks.slice(0, 1), formatX) / 2 + 6)), Math.floor(canvas.width / 3));
+  const padR = Math.min(Math.ceil(Math.max(pad, widest(xTicks.slice(-1), formatX) / 2 + 6)), Math.floor(canvas.width / 3));
+
   const sx = logX
-    ? v => pad + (Math.log10(v)-Math.log10(xMin))/((Math.log10(xMax)-Math.log10(xMin))||1)*(canvas.width-2*pad)
-    : v => pad + (v-xMin)/((xMax-xMin)||1)*(canvas.width-2*pad);
+    ? v => padL + (Math.log10(v)-Math.log10(xMin))/((Math.log10(xMax)-Math.log10(xMin))||1)*(canvas.width-padL-padR)
+    : v => padL + (v-xMin)/((xMax-xMin)||1)*(canvas.width-padL-padR);
   const sy = logY
     ? v => canvas.height-pad - (Math.log10(v)-Math.log10(yMin))/((Math.log10(yMax)-Math.log10(yMin))||1)*(canvas.height-2*pad)
     : v => canvas.height-pad - (v-yMin)/((yMax-yMin)||1)*(canvas.height-2*pad);
 
   ctx.strokeStyle = '#999';
   ctx.beginPath();
-  ctx.moveTo(pad, pad); ctx.lineTo(pad, canvas.height-pad); ctx.lineTo(canvas.width-pad, canvas.height-pad);
+  ctx.moveTo(padL, pad); ctx.lineTo(padL, canvas.height-pad); ctx.lineTo(canvas.width-padR, canvas.height-pad);
   ctx.stroke();
 
   // Axis tick marks + numeric labels, so the plot's scale is actually readable.
@@ -770,10 +777,10 @@ function drawScatter(xs, ys, predictFn, logX, logY) {
   yTicks.forEach(v => {
     const py = sy(v);
     ctx.beginPath();
-    ctx.moveTo(pad - 5, py);
-    ctx.lineTo(pad, py);
+    ctx.moveTo(padL - 5, py);
+    ctx.lineTo(padL, py);
     ctx.stroke();
-    ctx.fillText(formatY(v), pad - 8, py + 4);
+    ctx.fillText(formatY(v), padL - 8, py + 4);
   });
   ctx.textAlign = 'left';
 
