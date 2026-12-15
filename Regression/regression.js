@@ -2940,7 +2940,12 @@ function fitPersistenceDrift(xs, ys) {
   if (n < 2) throw new Error('Need at least 2 data points for a persistence-drift fit.');
   const firstX = xs[0], firstY = ys[0];
   const lastX = xs[n - 1], lastY = ys[n - 1];
-  if (lastX === firstX) throw new Error('Every X value is identical — cannot continue a trend.');
+  if (lastX === firstX) {
+    // The two endpoints sit at the same X, so there is no slope to continue: the trend is flat at the average of Y.
+    const m = ys.reduce((acc, v) => acc + v, 0) / n;
+    const predict = () => m;
+    return { type: 'persistence-drift', lastX, lastY: m, slope: 0, flatAtMean: true, r2: computeR2(xs, ys, predict), predict };
+  }
   const slope = (lastY - firstY) / (lastX - firstX);
   const predict = x => lastY + slope * (x - lastX);
   return { type: 'persistence-drift', lastX, lastY, slope, r2: computeR2(xs, ys, predict), predict };
