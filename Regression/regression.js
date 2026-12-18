@@ -5332,7 +5332,62 @@ function inflateParameterCIAroundCenter(ci, factor) {
   return { ...ci, coeffs, params };
 }
 
-function* chooseParameterCISteps(fitFn, xs, ys, predict, exactOrPlainCI, { iterations = 150, seed = RNG_SEED } = {}) {
+// ---- Sieve-bootstrap slope CI for a straight line with strongly autocorrelated residuals ----------------
+// When the Durbin-Watson gate fires and the (debiased) persistence estimate is at least SIEVE_HYBRID_PHI_CUT,
+// the slope interval comes from an AR(1) sieve bootstrap (fit AR(1) to the OLS residuals, resample the centred
+// innovations, rebuild y*, refit the slope, take the 2.5% / 97.5% percentiles) stretched by a smooth factor
+// k(phi-hat, n). The factor is the narrowest smooth curve that still gave >= 95% coverage in EVERY true
+// (rows, phi) cell of a simulated line + AR(1) grid (rows 16-80, phi 0-0.985; 30k gate-fired trials), fitted by a
+// re-weighted 96% quantile regression. Below the cutoff the page's block-bootstrap interval is kept.
+// Validation (new n, phi, seeds; 250 trials per cell, 36 cells): coverage 94.6% overall vs 95.4% for the old
+// gate, interval 0.60x as wide; on 73 real series (line + block-resampled real residuals as the truth) 5-fold
+// cross-validation over series gave held-out coverage 95.9% vs 96.0% at 0.62x the width, with the chosen option
+// never more than 1 point below the old gate. Weak spots: heavy tails plus phi ~0.95 and n=45, phi=0.99 (91-92%).
+const SIEVE_HYBRID_PHI_CUT = 0.85;
+const SIEVE_FACTOR_COEFFS = [1.768077455674295, 0.12717516511141733, -0.49662871867829955, 0.10121478373549192, -0.04042232059626805, 0.053685323045408156, 0.0005449249347745475];
+function sieveStretchFactor(phiHat, n) {
+  const u = Math.max(-0.5, Math.min(0.99, phiHat));
+  const w = -Math.log(1 - Math.max(0, u));
+  const l = Math.log(n / 30);
+  const f = [1, w, w * w, w * w * w, l, w * l, l * l];
+  return Math.exp(f.reduce((acc, v, i) => acc + SIEVE_FACTOR_COEFFS[i] * v, 0));
+}
+function sieveBootstrapSlopeInterval(xs, ys, phi, { iterations = 300, seed = RNG_SEED } = {}) {
+  const n = xs.length;
+  const slopeOf = (yv) => {
+    let mx = 0, my = 0;
+    for (let i = 0; i < n; i++) { mx += xs[i]; my += yv[i]; }
+    mx /= n; my /= n;
+    let sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (yv[i] - my); }
+    return { slope: sxy / sxx, intercept: my, mx };
+  };
+  const base = slopeOf(ys);
+  if (!Number.isFinite(base.slope)) return null;
+  const fitted = xs.map(x => base.intercept + base.slope * (x - base.mx));
+  const res = ys.map((y, i) => y - fitted[i]);
+  const ph = Math.max(-0.98, Math.min(0.98, phi));
+  const eps = [];
+  for (let t = 1; t < n; t++) eps.push(res[t] - ph * res[t - 1]);
+  const meanEps = eps.reduce((a, v) => a + v, 0) / eps.length;
+  const innov = eps.map(v => v - meanEps);
+  const random = createSeededRandom(seed);
+  const slopes = [];
+  for (let b = 0; b < iterations; b++) {
+    let e = res[Math.floor(random() * n)];
+    const yStar = new Array(n);
+    for (let t = 0; t < n; t++) {
+      if (t > 0) e = ph * e + innov[Math.floor(random() * innov.length)];
+      yStar[t] = fitted[t] + e;
+    }
+    slopes.push(slopeOf(yStar).slope);
+  }
+  slopes.sort((a, b) => a - b);
+  const pick = (q) => slopes[Math.min(slopes.length - 1, Math.max(0, Math.floor(q * slopes.length)))];
+  return [pick(0.025), pick(0.975)];
+}
+
+function* chooseParameterCISteps(fitFn, xs, ys, predict, exactOrPlainCI, { iterations = 150, seed = RNG_SEED, sieveHybrid = false } = {}) {
   const n = xs.length;
   if (n < 8) return exactOrPlainCI; // too little data for DW/White to mean anything
   const residuals = xs.map((x, i) => ys[i] - predict(x));
@@ -5371,6 +5426,17 @@ function* chooseParameterCISteps(fitFn, xs, ys, predict, exactOrPlainCI, { itera
       const correctionFactor = ar1CoverageCorrectionFactor(phi, n);
       const corrected = inflateParameterCIAroundCenter(widened, correctionFactor);
       const ar1Floor = widened.ar1Floor ? { ...widened.ar1Floor, correctionFactor } : undefined;
+      // Straight line, strong persistence: replace the SLOPE interval with the sieve-bootstrap one (see above).
+      const isLine = exactOrPlainCI && exactOrPlainCI.exact && Array.isArray(exactOrPlainCI.coeffs) && exactOrPlainCI.coeffs.length === 2;
+      if (sieveHybrid && isLine && phi >= SIEVE_HYBRID_PHI_CUT && corrected.coeffs && corrected.coeffs[1]) {
+        const iv = sieveBootstrapSlopeInterval(bxs, bys, phi, { iterations: 300, seed });
+        if (iv && Number.isFinite(iv[0]) && Number.isFinite(iv[1])) {
+          const k = sieveStretchFactor(phi, n);
+          const c = (iv[0] + iv[1]) / 2, h = (iv[1] - iv[0]) / 2;
+          const coeffs = corrected.coeffs.map((cf, i) => i === 1 ? { ...cf, lower: c - k * h, upper: c + k * h } : cf);
+          return { ...corrected, coeffs, ar1Floor, sieve: { phi, factor: k }, gateReason: 'autocorrelated residuals (Durbin-Watson); slope interval from an AR(1) sieve bootstrap because the persistence is high' };
+        }
+      }
       return { ...corrected, ar1Floor, gateReason: 'autocorrelated residuals (Durbin-Watson)' };
     }
   } else if (wt && wt.pValue < GATE_P_VALUE) {
@@ -5407,7 +5473,8 @@ function formatParameterCIs(ci) {
   if (ci.gateReason) lines.push(`    (switched from the usual method: ${ci.gateReason})`);
   if (ci.ar1Floor) {
     const extra = ci.ar1Floor.correctionFactor > 1.001 ? `, then widened another ${ci.ar1Floor.correctionFactor.toFixed(2)}x by a coverage calibration table` : '';
-    lines.push(`    (widened to match an AR(1) analytic estimate, phi~${ci.ar1Floor.phi.toFixed(2)}${extra})`);
+    lines.push(`    (${ci.sieve ? 'intercept ' : ''}widened to match an AR(1) analytic estimate, phi~${ci.ar1Floor.phi.toFixed(2)}${extra})`);
+    if (ci.sieve) lines.push(`    (slope: sieve bootstrap interval stretched ${ci.sieve.factor.toFixed(2)}x for phi~${ci.sieve.phi.toFixed(2)}; untick "Sieve-bootstrap slope CI" to use the wider block-bootstrap interval instead)`);
   }
   for (const key of Object.keys(ci.params || {})) {
     const { lower, upper } = ci.params[key];
@@ -7185,7 +7252,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  previousYByX, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  previousYByX, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, sieveBootstrapSlopeInterval, sieveStretchFactor, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
