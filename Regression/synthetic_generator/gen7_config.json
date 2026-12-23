@@ -1,0 +1,1 @@
+{"generator": "gen5.js", "options": {"linFirst": true, "fixRange": true, "nonneg": true, "ties": true, "heap5": true, "typeW": [0.3, 3, 1, 1, 1, 1, 1, 1, 3, 0.3]}, "typeOrder": ["quadratic", "S-curve", "exponential", "logarithmic", "power", "power with offset", "Theil-Sen", "RANSAC", "AR(1)", "ARIMA", "flat noise", "sine wave", "step change", "wiggle"]}
