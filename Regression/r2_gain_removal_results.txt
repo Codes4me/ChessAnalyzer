@@ -1,0 +1,33 @@
+Auto pick, no time series: 39 datasets, 33 kept (planted: 37, 31 kept)
+rule                                real: vs none   95% range           better worse removed | planted: vs none  found  good removed
+no removal                             0.0000   [0.0000, 0.0000]      0     0    0.0% |         0.0000       0%       0.0%
+tail-quantile residuals                0.0076   [-0.0080, 0.0521]      7    11    6.1% |         0.0247      92%       5.7%
+R2 gain, normal noise, 95%             0.0015   [-0.0086, 0.0061]      2     4    0.4% |        -0.0134      31%       0.3%
+R2 gain, normal noise, 99%             0.0018   [-0.0001, 0.0058]      1     1    0.2% |        -0.0001      16%       0.1%
+R2 gain, fitted noise shape, 95%      -0.0002   [-0.0129, 0.0000]      0     2    0.2% |         0.0020       3%       0.0%
+R2 gain, fitted noise shape, 99%       0.0000   [-0.0063, 0.0000]      0     1    0.1% |         0.0032       1%       0.0%
+
+Real data: datasets whose score moved more than 0.02
+  tail-quantile residuals
+    Cash and Domestic Stock percent allocation over Ti  logarithmic               0.593 -> 0.981  (3 of 42 removed)
+    Median weekly real earnings                         S-curve (logistic)        0.747 -> 0.775  (2 of 132 removed)
+    traffic flow over time                              Theil-Sen (robust line)   -1.314 -> -1.653  (3 of 28 removed)
+    Bachelor degree men salary                          S-curve (logistic)        -1.818 -> -1.797  (1 of 338 removed)
+    geometry dash extreme                               logarithmic               0.584 -> 0.539  (4 of 86 removed)
+    uncertainty vs accuracy                             logarithmic               0.295 -> 0.220  (1 of 14 removed)
+    Seconds to multiply                                 quadratic (degree 2)      0.033 -> 0.537  (10 of 115 removed)
+    Chess bot elo vs Result                             quadratic (degree 2)      -2.211 -> -4.909  (1 of 15 removed)
+    Average high and low temperature by day             power                     -0.282 -> -0.391  (1 of 255 removed)
+  R2 gain, normal noise, 95%
+    traffic flow over time                              Theil-Sen (robust line)   -1.314 -> -1.653  (3 of 28 removed)
+    Chess bot elo vs Result                             quadratic (degree 2)      -2.211 -> -6.455  (3 of 15 removed)
+    Age vs Median VO2 Max                               logarithmic               0.841 -> 0.902  (2 of 11 removed)
+    Average high and low temperature by day             power                     -0.282 -> -0.552  (3 of 255 removed)
+    congress poll                                       S-curve (logistic)        0.333 -> 0.305  (1 of 290 removed)
+  R2 gain, normal noise, 99%
+    Chess bot elo vs Result                             quadratic (degree 2)      -2.211 -> -6.455  (3 of 15 removed)
+    Age vs Median VO2 Max                               logarithmic               0.841 -> 0.902  (2 of 11 removed)
+  R2 gain, fitted noise shape, 95%
+    Average high and low temperature by day             power                     -0.282 -> -0.680  (5 of 255 removed)
+  R2 gain, fitted noise shape, 99%
+    Average high and low temperature by day             power                     -0.282 -> -0.477  (2 of 255 removed)

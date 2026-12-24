@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factor test planner</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --soft:#667085; --line:#d9dde5; --accent:#2457d6; --warn:#8a5200; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1d2027; --ink:#e8eaf0; --soft:#9aa3b5; --line:#343945; --accent:#7ea2ff; --warn:#f0b45a; } }
+  body { font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); margin:0; }
+  main { max-width:980px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:8px 0; } h2 { font-size:17px; margin:0 0 10px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin:14px 0; overflow-x:auto; }
+  input, select, button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:5px; padding:5px 8px; }
+  input[type=number] { width:92px; } input.name { width:150px; } input.opt { width:110px; }
+  button { cursor:pointer; } button.main { background:var(--accent); border-color:var(--accent); color:var(--card); font-weight:600; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:7px 0; }
+  table { border-collapse:collapse; width:100%; } th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  .soft { color:var(--soft); } .warn { color:var(--warn); } .err { color:var(--warn); font-weight:600; min-height:1.4em; }
+  .bar { display:inline-block; width:90px; height:8px; background:var(--line); border-radius:4px; margin-right:6px; }
+  .bar i { display:block; height:100%; background:var(--accent); border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Factor test planner</h1>
+  <p class="soft">Enter your factors, run the tests it lists, type in the results, then let it pick the next runs.</p>
+  <section id="setup"></section>
+  <p class="err" id="error" role="alert"></p>
+  <section id="runs" hidden></section>
+  <section id="results" hidden></section>
+  <section>
+    <div class="row">
+      <button id="save">Save to file</button>
+      <label>Load file <input type="file" id="load" accept=".json"></label>
+      <button id="copy">Copy runs as CSV</button>
+      <button id="reset">Start over</button>
+      <span class="soft" id="status"></span>
+    </div>
+    <details class="soft"><summary>What it assumes</summary>
+      <p>Before any results, a single factor has a 41% chance of mattering. A pair of factors matters 33% of the time if both matter, 4.5% if one does, and 0.5% if neither does (Li, Sudarsanam &amp; Frey, 2006). A middle setting behaving differently (a curve) is more likely when the factor matters (based on a review of curved designs by Ockuly, Weese and others).</p>
+      <p>Neither source says how big effects are compared with noise, so the planner tries a spread of sizes and lets your results decide. Pair effects are assumed half the size of single effects, and curves 0.6 of it.</p>
+      <p>It looks at one result per run. It assumes the noise is about the same everywhere, and that runs do not affect each other. Do the runs in the order listed.</p>
+    </details>
+  </section>
+</main>
+<script src="factor_design.js"></script>
+<script>
+'use strict';
+const F = window.FactorDesign, KEY = 'factor-test-v1', $ = id => document.getElementById(id);
+const fresh = () => ({ factors: [newFactor(0), newFactor(1), newFactor(2)], runs: [], goal: 'learn', mainPct: 41, count: null, response: 'Result', seed: 1 + Math.floor(Math.random() * 1e6) });
+function newFactor(i) { return { name: 'Factor ' + (i + 1), type: 'number', low: 0, high: 10, levels: ['Option A', 'Option B', 'Option C'] }; }
+let state = fresh(), report = null;
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (k.startsWith('on')) el[k] = v; else if (k in el && k !== 'list') el[k] = v; else el.setAttribute(k, v); }
+  el.append(...kids.filter(k => k !== null && k !== undefined));
+  return el;
+}
+const select = (value, options, onchange, disabled) => {
+  const el = h('select', { onchange: e => onchange(e.target.value), disabled: !!disabled }, ...options.map(([v, t]) => h('option', { value: v }, t)));
+  el.value = value; return el;
+};
+const fmt = v => Number.isFinite(v) ? +v.toPrecision(4) + '' : '-';
+const store = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { $('status').textContent = 'This browser will not save here. Use "Save to file".'; } };
+const fail = e => { $('error').textContent = e ? e.message || e : ''; };
+const locked = () => state.runs.length > 0;
+
+// Factors in the form the engine wants.
+const engineFactors = () => state.factors.map(f => f.type === 'categorical' || f.type === 'binary'
+  ? { name: f.name, type: f.type, levels: f.levels.slice() }
+  : { name: f.name, type: f.type, low: f.low, high: f.high, low0: f.low0, high0: f.high0 });
+
+function setType(f, type) {
+  f.type = type;
+  if (type === 'binary') f.levels = ['Off', 'On'];
+  if (type === 'categorical') f.levels = ['Option A', 'Option B', 'Option C'];
+  if (type === 'integer') { f.low = 1; f.high = 10; }
+  if (type === 'number') { f.low = 0; f.high = 10; }
+}
+function renameLevel(i, k, name) {
+  const f = state.factors[i], old = f.levels[k];
+  name = name.trim();
+  if (!name || f.levels.includes(name)) return;
+  f.levels[k] = name;
+  state.runs.forEach(r => { if (r.row[i] === old) r.row[i] = name; });
+}
+const changed = () => { fail(''); store(); render(); };
+
+function renderSetup() {
+  const box = $('setup');
+  box.replaceChildren(h('h2', {}, '1. Your factors'));
+  box.append(h('div', { className: 'row' }, h('label', {}, 'How many factors '),
+    h('input', { type: 'number', min: 1, max: 10, value: state.factors.length, disabled: locked(), onchange: e => {
+      const n = Math.max(1, Math.min(10, Math.round(+e.target.value) || 1));
+      while (state.factors.length < n) state.factors.push(newFactor(state.factors.length));
+      state.factors.length = n; state.count = null; changed();
+    } }), locked() ? h('span', { className: 'soft' }, 'Names and ranges can still change. To change the number or types, start over.') : null));
+  state.factors.forEach((f, i) => {
+    const line = h('div', { className: 'row' },
+      h('input', { className: 'name', value: f.name, 'aria-label': 'Factor name', onchange: e => { f.name = e.target.value.trim() || f.name; changed(); } }),
+      select(f.type, [['number', 'Number'], ['integer', 'Positive whole number'], ['categorical', 'Categorical'], ['binary', 'Binary']], v => { setType(f, v); state.count = null; changed(); }, locked()));
+    if (f.type === 'number' || f.type === 'integer') {
+      for (const side of ['low', 'high']) line.append(h('label', {}, side + ' ', h('input', { type: 'number', step: f.type === 'integer' ? 1 : 'any', value: f[side], onchange: e => { f[side] = e.target.value === '' ? NaN : +e.target.value; changed(); } })));
+    } else {
+      f.levels.forEach((level, k) => line.append(h('input', { className: 'opt', value: level, 'aria-label': 'Option name', onchange: e => { renameLevel(i, k, e.target.value); changed(); } })));
+      if (f.type === 'categorical' && !locked()) {
+        if (f.levels.length < 6) line.append(h('button', { onclick: () => { let c = 0; while (f.levels.includes('Option ' + 'ABCDEFGHIJ'[c])) c++; f.levels.push('Option ' + 'ABCDEFGHIJ'[c]); state.count = null; changed(); } }, '+ option'));
+        if (f.levels.length > 2) line.append(h('button', { onclick: () => { f.levels.pop(); state.count = null; changed(); } }, '− option'));
+      }
+    }
+    box.append(line);
+  });
+  let suggested = 8;
+  try { suggested = F.suggestedRuns(engineFactors()); } catch (e) { /* shown when planning */ }
+  box.append(
+    h('div', { className: 'row' },
+      h('label', {}, 'What is measured ', h('input', { className: 'name', value: state.response, onchange: e => { state.response = e.target.value.trim() || 'Result'; changed(); } })),
+      h('label', {}, 'Goal ', select(state.goal, [['learn', 'Learn which factors matter'], ['max', 'Get the highest result'], ['min', 'Get the lowest result']], v => { state.goal = v; report = null; changed(); }))),
+    h('div', { className: 'row' },
+      h('label', {}, (locked() ? 'Runs in the next round ' : 'Runs in the first round '), h('input', { type: 'number', min: 1, max: 100, value: state.count ?? (locked() ? Math.max(4, Math.round(suggested / 2)) : suggested), id: 'count', onchange: e => { state.count = Math.round(+e.target.value); store(); } })),
+      h('label', {}, 'Chance a factor matters (%) ', h('input', { type: 'number', min: 5, max: 95, value: state.mainPct, onchange: e => { state.mainPct = Math.max(5, Math.min(95, +e.target.value || 41)); report = null; changed(); } }))),
+    h('p', { className: 'soft' }, `Suggested first round: ${suggested} runs. Set low and high well apart, as far as is safe and realistic.`),
+  );
+  if (!locked()) box.append(h('button', { className: 'main', onclick: () => planRuns() }, 'Plan the first runs'));
+}
+
+const withResults = () => state.runs.filter(r => r.result !== null && Number.isFinite(r.result));
+
+// Show "Working..." before the slow part.
+function busy(work) { fail(''); $('status').textContent = 'Working…'; setTimeout(() => { try { work(); } catch (e) { fail(e); } $('status').textContent = ''; }, 30); }
+
+function planRuns() {
+  busy(() => {
+    const first = !state.runs.length;
+    if (first) state.factors.forEach(f => { f.low0 = f.low; f.high0 = f.high; });
+    const factors = engineFactors(), done = withResults();
+    if (!first && done.length < 3) throw new Error('Enter at least 3 results before planning more runs.');
+    const waiting = state.runs.length - done.length;
+    if (waiting && !confirm(`${waiting} runs have no result. Replace them with new ones?`)) return;
+    const count = +$('count').value;
+    const next = F.plan(factors, count, { done: first ? null : { rows: done.map(r => r.row), y: done.map(r => r.result) }, goal: state.goal, mainChance: state.mainPct / 100, seed: state.seed + state.runs.length });
+    const round = done.length ? Math.max(...done.map(r => r.round)) + 1 : 1;
+    state.runs = [...done, ...next.map(p => ({ row: p.row, why: p.why, round, result: null }))];
+    store(); render();
+  });
+}
+
+function analyzeRuns() {
+  busy(() => {
+    const done = withResults(), factors = engineFactors(), rows = done.map(r => r.row);
+    const model = F.analyze(factors, rows, done.map(r => r.result), { mainChance: state.mainPct / 100, seed: state.seed });
+    report = { model, ...F.summarize(factors, model, rows, state.goal) };
+    renderResults();
+  });
+}
+
+function renderRuns() {
+  const box = $('runs');
+  box.hidden = !state.runs.length;
+  if (box.hidden) return;
+  const head = h('tr', {}, ...['#', 'Round', ...state.factors.map(f => f.name), 'Why', state.response, ''].map(t => h('th', {}, t)));
+  const body = state.runs.map((r, n) => h('tr', {}, h('td', {}, String(n + 1)), h('td', {}, String(r.round)),
+    ...state.factors.map((f, i) => h('td', {}, f.type === 'categorical' || f.type === 'binary'
+      ? select(r.row[i], f.levels.map(l => [l, l]), v => { r.row[i] = v; report = null; changed(); })
+      : h('input', { type: 'number', step: f.type === 'integer' ? 1 : 'any', value: r.row[i], 'aria-label': f.name, onchange: e => {
+          const v = +e.target.value;
+          if (e.target.value !== '' && Number.isFinite(v)) r.row[i] = f.type === 'integer' ? Math.max(1, Math.round(v)) : v;
+          report = null; changed(); } }))),
+    h('td', { className: 'soft' }, r.why),
+    h('td', {}, h('input', { type: 'number', step: 'any', value: r.result ?? '', 'aria-label': 'Result for run ' + (n + 1), onchange: e => { r.result = e.target.value === '' ? null : +e.target.value; report = null; store(); renderResults(); } })),
+    h('td', {}, h('button', { title: 'Delete run', onclick: () => { state.runs.splice(n, 1); report = null; changed(); } }, '×'))));
+  box.replaceChildren(h('h2', {}, '2. Runs'),
+    h('p', { className: 'soft' }, 'Do them in this order. If you used a different setting, change it to what you really used.'),
+    h('table', {}, head, ...body),
+    h('div', { className: 'row' },
+      h('button', { className: 'main', onclick: analyzeRuns }, 'Analyze results'),
+      h('button', { onclick: planRuns }, 'Plan the next runs'),
+      h('button', { onclick: () => { state.runs.push({ row: state.runs[state.runs.length - 1].row.slice(), why: 'added by you', round: state.runs[state.runs.length - 1].round, result: null }); changed(); } }, '+ my own run')));
+}
+
+function renderResults() {
+  const box = $('results');
+  box.hidden = !report;
+  if (!report) return;
+  const { model } = report;
+  const bar = p => h('span', {}, h('span', { className: 'bar' }, h('i', { style: `width:${Math.round(100 * p)}%` })), `${Math.round(100 * p)}%`);
+  const rows = report.factors.map((x, i) => {
+    let advice = 'Likely matters.';
+    if (x.chance < 0.5) advice = x.widen ? 'Not clear. It may not matter, or the range may be too narrow.' : 'Probably does not matter much.';
+    else if (x.chance < 0.8) advice = 'Probably matters. More runs would help.';
+    const cell = h('td', {}, advice);
+    if (x.widen) cell.append(' ', h('button', { onclick: () => { Object.assign(state.factors[i], x.widen); report = null; changed(); } }, `Try ${fmt(x.widen.low)} to ${fmt(x.widen.high)}`));
+    return h('tr', {}, h('td', {}, x.name), h('td', {}, bar(x.chance)), h('td', {}, fmt(x.swing)), h('td', {}, fmt(x.ratio)), h('td', {}, x.chance >= 0.5 ? String(x.bestAt) : '-'), h('td', {}, x.chance >= 0.5 ? String(x.worstAt) : '-'), cell);
+  });
+  const parts = [h('h2', {}, '3. What the results say'),
+    h('p', {}, `${model.n} results. Estimated noise: ±${fmt(model.noise)}` + (model.repeatNoise ? ` (from repeated runs alone: ±${fmt(model.repeatNoise.sd)}).` : '.')),
+    h('table', {}, h('tr', {}, ...['Factor', 'Chance it matters', 'Change it makes', 'Times the noise', 'Highest at', 'Lowest at', 'What to do'].map(t => h('th', {}, t))), ...rows)];
+  if (report.pairs.length) parts.push(h('p', {}, 'Factors that may depend on each other: ' + report.pairs.map(p => `${p.a} + ${p.b} (${Math.round(100 * p.chance)}%)`).join(', ') + '. For these, do not pick each setting on its own.'));
+  if (report.best) parts.push(h('p', {}, `Best guess so far: ${report.best.row.map((v, i) => `${state.factors[i].name} = ${report.factors[i].chance < 0.5 ? 'any' : v}`).join(', ')}. Expected ${state.response}: ${fmt(report.best.value)} ± ${fmt(2 * report.best.sd)}. Run it to check.`));
+  parts.push(...report.notes.map(n => h('p', { className: 'warn' }, n)));
+  box.replaceChildren(...parts);
+}
+
+function render() { renderSetup(); renderRuns(); renderResults(); }
+
+function restore(data) {
+  if (!data || !Array.isArray(data.factors) || !Array.isArray(data.runs) || !data.factors.length) throw new Error('That is not a saved factor test.');
+  state = { ...fresh(), ...data }; report = null;
+}
+
+$('save').onclick = () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })), download: 'factor_test.json' }); a.click(); URL.revokeObjectURL(a.href); };
+$('load').onchange = async e => { try { restore(JSON.parse(await e.target.files[0].text())); changed(); } catch (err) { fail(err); } e.target.value = ''; };
+$('copy').onclick = async () => {
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const text = [['run', 'round', ...state.factors.map(f => f.name), state.response], ...state.runs.map((r, i) => [i + 1, r.round, ...r.row, r.result ?? ''])].map(r => r.map(q).join(',')).join('\n');
+  try { await navigator.clipboard.writeText(text); $('status').textContent = 'Copied.'; } catch (e) { fail('The browser did not allow copying.'); }
+};
+$('reset').onclick = () => { if (confirm('Delete these factors and runs?')) { state = fresh(); report = null; changed(); } };
+
+try { const saved = localStorage.getItem(KEY); if (saved) restore(JSON.parse(saved)); } catch (e) { fail('Could not read the saved test.'); }
+render();
+</script>
+</body>
+</html>

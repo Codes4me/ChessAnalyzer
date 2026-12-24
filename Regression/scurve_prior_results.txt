@@ -1,0 +1,52 @@
+plain S-curve usual shape: steepness 7.5 (spread 7.4), middle 0.36 (spread 0.71)
+with offset S-curve usual shape: steepness 11.5 (spread 14.8), middle 0.34 (spread 0.42)
+
+data.txt (prior learned here) | manual plain S-curve | 50 datasets
+  tool today              score 0.6008  change 0.0000 [0.0000, 0.0000]  med skill 0.2882  better 0 worse 0
+  same search, no prior   score 0.4650  change -0.1358 [-0.3420, -0.0132]  med skill 0.1351  better 8 worse 16
+  with prior              score 0.5448  change -0.0560 [-0.1135, -0.0078]  med skill 0.1355  better 7 worse 16
+
+data.txt (prior learned here) | manual S-curve with offset | 50 datasets
+  tool today              score 0.7720  change 0.0000 [0.0000, 0.0000]  med skill 0.3301  better 0 worse 0
+  same search, no prior   score 0.7996  change 0.0277 [0.0066, 0.0593]  med skill 0.4696  better 22 worse 21
+  with prior              score 0.7908  change 0.0189 [-0.0067, 0.0551]  med skill 0.4729  better 22 worse 21
+
+data.txt (prior learned here) | Auto pick | 50 datasets
+  tool today              score 0.8477  change 0.0000 [0.0000, 0.0000]  med skill 0.8631  better 0 worse 0
+  same search, no prior   score 0.8487  change 0.0010 [-0.0000, 0.0032]  med skill 0.8631  better 2 worse 0
+  with prior              score 0.8487  change 0.0010 [-0.0000, 0.0032]  med skill 0.8631  better 2 worse 0
+
+made-up series | manual plain S-curve | 599 datasets
+  tool today              score 0.6263  change 0.0000 [0.0000, 0.0000]  med skill 0.3856  better 0 worse 0
+  same search, no prior   score 0.5876  change -0.0387 [-0.0710, -0.0037]  med skill 0.1922  better 137 worse 201
+  with prior              score 0.5903  change -0.0359 [-0.0678, 0.0008]  med skill 0.2169  better 146 worse 207
+
+made-up series | manual S-curve with offset | 598 datasets
+  tool today              score 0.7482  change 0.0000 [0.0000, 0.0000]  med skill 0.5579  better 0 worse 0
+  same search, no prior   score 0.7494  change 0.0012 [-0.0470, 0.0308]  med skill 0.5279  better 236 worse 259
+  with prior              score 0.7742  change 0.0260 [0.0030, 0.0543]  med skill 0.5648  better 240 worse 268
+
+made-up series | Auto pick | 599 datasets
+  tool today              score 0.9317  change 0.0000 [0.0000, 0.0000]  med skill 0.9520  better 0 worse 0
+  same search, no prior   score 0.9321  change 0.0003 [-0.0020, 0.0023]  med skill 0.9520  better 6 worse 7
+  with prior              score 0.9320  change 0.0003 [-0.0016, 0.0024]  med skill 0.9520  better 7 worse 4
+
+economic (30 rows) | manual plain S-curve | 328 datasets
+  tool today              score 0.4403  change 0.0000 [0.0000, 0.0000]  med skill 0.3366  better 0 worse 0
+  same search, no prior   score 0.2600  change -0.1803 [-1.4107, -0.0811]  med skill -0.0313  better 68 worse 162
+  with prior              score 0.2539  change -0.1864 [-1.4494, -0.0486]  med skill -0.0054  better 68 worse 162
+
+economic (30 rows) | manual S-curve with offset | 326 datasets
+  tool today              score 0.6787  change 0.0000 [0.0000, 0.0000]  med skill 0.6684  better 0 worse 0
+  same search, no prior   score 0.7006  change 0.0219 [-0.0429, 0.0719]  med skill 0.6887  better 155 worse 142
+  with prior              score 0.7423  change 0.0636 [0.0259, 0.1057]  med skill 0.7336  better 162 worse 132
+
+economic (30 rows) | Auto pick | 330 datasets
+  tool today              score 0.9475  change 0.0000 [0.0000, 0.0000]  med skill 0.9227  better 0 worse 0
+  same search, no prior   score 0.9476  change 0.0001 [0.0000, 0.0002]  med skill 0.9227  better 2 worse 1
+  with prior              score 0.9476  change 0.0001 [0.0000, 0.0002]  med skill 0.9227  better 2 worse 1
+
+Full backtest on data.txt (Auto):
+  tool today              main score 0.8569  median skill 0.8731  size-adjusted 0.8259  median full-var 0.9092
+  same search, no prior   main score 0.8576  median skill 0.8731  size-adjusted 0.8259  median full-var 0.9092
+  with prior              main score 0.8576  median skill 0.8731  size-adjusted 0.8259  median full-var 0.9092

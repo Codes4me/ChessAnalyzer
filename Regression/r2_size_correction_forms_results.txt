@@ -1,0 +1,56 @@
+
+===== SKILL SCORE =====
+A) random half -> other half: typical size of the miss
+                                     10-29 rows    30-99 rows  100-299 rows     300+ rows   all sizes
+   no correction                          0.197         0.061         0.024         0.009       0.028
+   1 + c / t                              0.093         0.045         0.015         0.012       0.020
+   b0 + b1 / t (the 0.99 one)             0.093         0.033         0.021         0.015       0.017
+   1 + c / sqrt(t)                        0.153         0.020         0.016         0.013       0.014
+   b0 + b1 / sqrt(t)                      0.098         0.075         0.021         0.019       0.017
+B) left-out collection
+                                       data.txt         dated        tables   worst
+   no correction                         +0.077        +0.034        +0.011   0.077
+   1 + c / t                             +0.059        +0.016        -0.019   0.059
+   b0 + b1 / t (the 0.99 one)            +0.063        +0.031        -0.019   0.063
+   1 + c / sqrt(t)                       +0.073        +0.014        -0.030   0.073
+   b0 + b1 / sqrt(t)                     +0.073        +0.024        -0.035   0.073
+C) left-out size group
+                                     10-29 rows  100-299 rows    30-99 rows     300+ rows   worst
+   no correction                         +0.281        +0.035        +0.065        -0.002   0.281
+   1 + c / t                             +0.158        -0.006        -0.068        -0.012   0.158
+   b0 + b1 / t (the 0.99 one)            +0.175        +0.023        -0.061        -0.012   0.175
+   1 + c / sqrt(t)                       +0.214        +0.007        -0.016        -0.016   0.214
+   b0 + b1 / sqrt(t)                     +0.194        +0.013        -0.111        -0.006   0.194
+   fitted on everything: 1 + c / t                    a = 1 + 2.55 x  size-group medians [0.282, -0.089, 0.174, 0.622]
+   fitted on everything: b0 + b1 / t (the 0.99 one)     size-group medians [0.265, -0.093, 0.175, 0.624]
+   fitted on everything: 1 + c / sqrt(t)              a = 1 + 0.37 x  size-group medians [0.46, -0.05, 0.174, 0.618]
+   fitted on everything: b0 + b1 / sqrt(t)              size-group medians [0.26, -0.138, 0.184, 0.633]
+
+===== FULL-VARIANCE =====
+A) random half -> other half: typical size of the miss
+                                     10-29 rows    30-99 rows  100-299 rows     300+ rows   all sizes
+   no correction                          0.517         0.778         0.620         0.262       0.544
+   1 + c / t                              0.214         0.301         0.490         0.218       0.403
+   b0 + b1 / t (the 0.99 one)             0.246         0.261         0.194         0.052       0.188
+   1 + c / sqrt(t)                        0.300         0.402         0.059         0.024       0.050
+   b0 + b1 / sqrt(t)                      0.153         0.173         0.075         0.016       0.088
+B) left-out collection
+                                       data.txt         dated        tables   worst
+   no correction                         +0.183        +0.473        +0.727   0.727
+   1 + c / t                             -0.166        +0.389        +0.575   0.575
+   b0 + b1 / t (the 0.99 one)            +0.076        +0.163        +0.142   0.163
+   1 + c / sqrt(t)                       -0.225        +0.115        -0.024   0.225
+   b0 + b1 / sqrt(t)                     +0.029        +0.083        +0.001   0.083
+C) left-out size group
+                                     10-29 rows  100-299 rows    30-99 rows     300+ rows   worst
+   no correction                         +0.648        +0.622        +0.821        +0.259   0.821
+   1 + c / t                             -0.174        +0.512        +0.412        +0.218   0.512
+   b0 + b1 / t (the 0.99 one)            +0.373        +0.198        +0.342        +0.041   0.373
+   1 + c / sqrt(t)                       -0.314        +0.175        -0.262        +0.063   0.314
+   b0 + b1 / sqrt(t)                     +0.273        +0.098        +0.149        -0.012   0.273
+   fitted on everything: 1 + c / t                    a = 1 + 44.44 x  size-group medians [0.086, 0.259, 0.657, 0.842]
+   fitted on everything: b0 + b1 / t (the 0.99 one)     size-group medians [0.633, 0.308, 0.371, 0.675]
+   fitted on everything: 1 + c / sqrt(t)              a = 1 + 23.27 x  size-group medians [-0.054, -0.296, 0.208, 0.634]
+   fitted on everything: b0 + b1 / sqrt(t)              size-group medians [0.533, 0.115, 0.249, 0.622]
+
+raw R2 size-group medians [0.26, -0.034, 0.174, 0.634]

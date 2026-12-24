@@ -596,6 +596,29 @@ function formatEquation(coeffs) {
 
 // Tries degrees 1..maxDegree and returns the fit with the best R²,
 // unless a specific degree is requested.
+// Usual bend of a quadratic across datasets/data.txt, unitless: c2 * (x range)^2 / sd(y). Pulls a
+// hand-picked quadratic toward it (mostly matters with few rows or noisy data). Not used by Auto: it did
+// not help there (quad_prior_test.js).
+const BEND_PRIOR = { mean: -0.20, spread: 4.30 };
+
+function withBendPrior(fit, xs, ys) {
+  const n = xs.length, mx = xs.reduce((s, v) => s + v, 0) / n, my = ys.reduce((s, v) => s + v, 0) / n;
+  const w = Math.max(...xs) - Math.min(...xs), sy = Math.sqrt(ys.reduce((s, v) => s + (v - my) ** 2, 0) / n);
+  if (!(w > 0 && sy > 0 && n > 3)) return fit;
+  const u = xs.map(x => (x - mx) / w), u2 = u.map(v => v * v), m2 = u2.reduce((s, v) => s + v, 0) / n;
+  const suu = u.reduce((s, v) => s + v * v, 0), slope2 = u.reduce((s, v, i) => s + v * (u2[i] - m2), 0) / suu;
+  const q = u2.map((v, i) => v - m2 - slope2 * u[i]), sqq = q.reduce((s, v) => s + v * v, 0);
+  if (!(sqq > 1e-12)) return fit;
+  const c2 = fit.coeffs[2] * w * w, sse = xs.reduce((s, x, i) => s + (ys[i] - fit.predict(x)) ** 2, 0);
+  const noise = Math.max(sse / (n - 3), 1e-12 * sy * sy) / (sqq * sy * sy), priorVar = BEND_PRIOR.spread ** 2;
+  const g = (c2 / sy / noise + BEND_PRIOR.mean / priorVar) / (1 / noise + 1 / priorVar), a2 = g * sy;
+  const rest = ys.map((y, i) => y - a2 * u2[i]), mr = rest.reduce((s, v) => s + v, 0) / n;
+  const a1 = u.reduce((s, v, i) => s + v * (rest[i] - mr), 0) / suu, a0 = mr;
+  const predict = x => { const t = (x - mx) / w; return a0 + a1 * t + a2 * t * t; };
+  const coeffs = [a0 - a1 * mx / w + a2 * mx * mx / (w * w), a1 / w - 2 * a2 * mx / (w * w), a2 / (w * w)];
+  return { ...fit, coeffs, predict, ci: null, r2: computeR2(xs, ys, predict), bendPrior: true };
+}
+
 function runRegression(xs, ys, { degree = null, maxDegree = 3, weights = null } = {}) {
   if (xs.length !== ys.length) throw new Error('X and Y must have the same number of values.');
   if (xs.length < 2) throw new Error('Need at least 2 data points.');
@@ -1376,12 +1399,25 @@ function previousYByX(startY, testXs, testYs) {
   }
   return prev;
 }
+// history[i] = every real value known after training when row i is predicted (empty for the first x; one
+// value per x). A model that needs more than the single previous value (AR(2), ARMA, ARIMA, SARIMAX)
+// rebuilds its state from this, so it keeps no memory between calls and re-scoring gives the same answer.
+function previousHistoryByX(testXs, prevYs) {
+  const hist = new Array(testXs.length);
+  let seen = [];
+  for (let i = 0; i < testXs.length; i++) {
+    if (i > 0 && testXs[i] !== testXs[i - 1]) seen = seen.concat(prevYs[i]);
+    hist[i] = seen;
+  }
+  return hist;
+}
 function computeR2Sequential(startY, testXs, testYs, predict) {
   const yMean = testYs.reduce((a, v) => a + v, 0) / testYs.length;
   const prevYs = previousYByX(startY, testXs, testYs);
   let ssRes = 0, ssTot = 0;
+  const hist = previousHistoryByX(testXs, prevYs);
   for (let i = 0; i < testXs.length; i++) {
-    ssRes += (testYs[i] - predict(testXs[i], prevYs[i])) ** 2;
+    ssRes += (testYs[i] - predict(testXs[i], prevYs[i], undefined, hist[i])) ** 2;
     ssTot += (testYs[i] - yMean) ** 2;
   }
   return ssTot === 0 ? 1 : 1 - ssRes / ssTot;
@@ -1390,11 +1426,32 @@ function computeR2FullVarianceSequential(allYs, startY, testXs, testYs, predict)
   const fullMean = allYs.reduce((a, v) => a + v, 0) / allYs.length;
   const prevYs = previousYByX(startY, testXs, testYs);
   let ssRes = 0, ssTot = 0;
+  const hist = previousHistoryByX(testXs, prevYs);
   for (let i = 0; i < testXs.length; i++) {
-    ssRes += (testYs[i] - predict(testXs[i], prevYs[i])) ** 2;
+    ssRes += (testYs[i] - predict(testXs[i], prevYs[i], undefined, hist[i])) ** 2;
   }
   for (let i = 0; i < allYs.length; i++) ssTot += (allYs[i] - fullMean) ** 2;
   return ssTot === 0 ? 1 : 1 - ssRes / ssTot;
+}
+
+// Skill score on held-out rows: 1 - (model's squared error) / (squared error of always guessing the
+// training rows' average). 0 = no better than that guess. `adjusted` stretches the distance from 1 by
+// (1 + 2.55 / test rows): on 396 datasets with random splits this brought the median skill of each
+// size group close to the median ordinary R^2 (r2_size_correction_forms_test.py). It was fitted on
+// random splits and on medians, so for a single last-30% split treat it as a rough, stricter reading.
+// Returns null when the average already hits every test row exactly but the model does not.
+function computeSkillSequential(trainYs, testXs, testYs, predict) {
+  const trainMean = trainYs.reduce((a, v) => a + v, 0) / trainYs.length;
+  const prevYs = previousYByX(trainYs[trainYs.length - 1], testXs, testYs);
+  let ssRes = 0, ssBase = 0;
+  const hist = previousHistoryByX(testXs, prevYs);
+  for (let i = 0; i < testXs.length; i++) {
+    ssRes += (testYs[i] - predict(testXs[i], prevYs[i], undefined, hist[i])) ** 2;
+    ssBase += (testYs[i] - trainMean) ** 2;
+  }
+  if (ssBase === 0 && ssRes !== 0) return null;
+  const skill = ssBase === 0 ? 1 : 1 - ssRes / ssBase;
+  return { skill, adjusted: 1 - (1 + 2.55 / testXs.length) * (1 - skill) };
 }
 
 // Fits y = a * e^(b*x) — steady growth/decay by a constant percentage each
@@ -3171,7 +3228,12 @@ function collapseRepeatedX(xs, ys) {
 }
 
 
-function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
+// Usual AR(1) coefficient across datasets/data.txt (centre and spread). fitAR1 pulls its own estimate
+// toward this, more strongly when there are few rows. Only AR(1) uses it: the same idea made AR(2) much
+// worse. Checked on made-up and economic series it was not learned from (ar1_prior_test.js).
+const AR1_PRIOR = { mean: 0.81, spread: 0.24 };
+
+function fitAR1(xs, ys) {
   ({ xs, ys } = collapseRepeatedX(xs, ys));
   const n = xs.length;
   if (n < 3) throw new Error('Need at least 3 data points for an AR(1) fit.');
@@ -3179,7 +3241,9 @@ function fitAR1(xs, ys, { shrinkage = 1.5 } = {}) {
   const line = fitPolynomial(yLag, yNow, 1);
   const [, phiOls] = line.coeffs;
   const pairs = yLag.length;
-  const phi = phiOls * pairs / (pairs + shrinkage);
+  const noise = Math.max(1 - Math.min(phiOls * phiOls, 1), 0.1) / pairs; // uncertainty (variance) of phiOls
+  const priorVar = AR1_PRIOR.spread ** 2;
+  const phi = (phiOls / noise + AR1_PRIOR.mean / priorVar) / (1 / noise + 1 / priorVar);
   const yLagMean = yLag.reduce((a, v) => a + v, 0) / pairs;
   const yNowMean = yNow.reduce((a, v) => a + v, 0) / pairs;
   const c = yNowMean - phi * yLagMean;
@@ -3481,7 +3545,7 @@ function fitInterpolationAuto(xs, ys) {
     cvR2: best.cv,
     cvScores: { 'connect-the-dots (clamped 10%)': scores.cd, 'AR(1)': scores.ar, 'LOESS': scores.lo, 'natural cubic spline': scores.sp },
     fit: chosenFit,
-    predict: (x, knownPrevY) => chosenFit.predict(x, knownPrevY),
+    predict: (x, ...known) => chosenFit.predict(x, ...known),
   };
 }
 
@@ -3734,7 +3798,12 @@ function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
   // the extrapolation recursion below begins.
   const oneStepFittedForChart = ys.map((y, i) => (i < 2 || i === n - 1) ? y : c + phi1 * ys[i - 1] + phi2 * ys[i - 2]);
 
-  const predict = x => {
+  const predict = (x, knownPrevY, unused, history) => {
+    if (Number.isFinite(knownPrevY)) { // one step ahead from the latest real values
+      const known = Array.isArray(history) ? history : (knownPrevY !== ys[ys.length - 1] ? [knownPrevY] : []);
+      const all = ys.concat(known);
+      return c + phi1 * all[all.length - 1] + phi2 * all[all.length - 2];
+    }
     if (x <= lastX) {
       if (x <= xs[0]) return oneStepFittedForChart[0];
       for (let i = 1; i < n; i++) {
@@ -3827,7 +3896,7 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
   const pairs = X.length;
   const shrink = pairs / (pairs + shrinkage);
   const phi = step2.coeffs[0] * shrink;
-  const theta = step2.coeffs[1] * shrink;
+  const theta = limitMA(step2.coeffs[1] * shrink);
   const yLagMean = X.reduce((a, row) => a + row[0], 0) / pairs;
   const eLagMean = X.reduce((a, row) => a + row[1], 0) / pairs;
   const yNowMean = yTarget.reduce((a, v) => a + v, 0) / pairs;
@@ -3852,7 +3921,13 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
 
   // Forecasting an MA term past one step uses e=0 (its expected value) —
   // the last known residual only affects the very first predicted step.
-  const predict = x => {
+  const predict = (x, knownPrevY, unused, history) => {
+    if (Number.isFinite(knownPrevY)) { // one step ahead from the latest real values
+      const known = Array.isArray(history) ? history : (knownPrevY !== ys[ys.length - 1] ? [knownPrevY] : []);
+      let last = lastY, e = lastE; // carry the error forward through the real values seen since training
+      for (const v of known) { e = v - (c + phi * last + theta * e); last = v; }
+      return c + phi * last + theta * e;
+    }
     if (x <= lastX) {
       if (x <= xs[0]) return oneStepFittedForChart[0];
       for (let i = 1; i < n; i++) {
@@ -3931,6 +4006,11 @@ function differenceOnceForARIMA(series) {
   for (let t = 1; t < series.length; t++) out.push(series[t] - series[t - 1]);
   return out;
 }
+// A moving-average (MA) coefficient outside -1..1 makes the past errors grow at every step, so the
+// forecasts run away (seen: -1.47 gave 624, 874, 1243 for values near 93). Keep it just inside.
+const MA_LIMIT = 0.98;
+const limitMA = v => Math.max(-MA_LIMIT, Math.min(MA_LIMIT, v));
+
 function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
   ({ xs, ys } = collapseRepeatedX(xs, ys)); // one value per x, see collapseRepeatedX
   const n = xs.length;
@@ -3975,9 +4055,10 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     const pairs = X.length;
     const shrink = pairs / (pairs + shrinkage);
     phis = step2.coeffs.slice(0, p).map(v => v * shrink);
-    thetas = step2.coeffs.slice(p, p + q).map(v => v * shrink);
+    thetas = step2.coeffs.slice(p, p + q).map(v => limitMA(v * shrink));
     const colMeans = Array.from({ length: p + q }, (_, j) => meanOf(X.map(row => row[j])));
-    c = meanOf(yTarget2) - colMeans.reduce((s, m, j) => s + step2.coeffs[j] * shrink * m, 0);
+    const used = [...phis, ...thetas];
+    c = meanOf(yTarget2) - colMeans.reduce((s, m, j) => s + used[j] * m, 0);
   }
 
   let oneStepPredict, target, oneStepStartInW;
@@ -4019,7 +4100,6 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     return delta > bound ? ys[n - 1] + bound : delta < -bound ? ys[n - 1] - bound : v;
   };
   const wHistoryInit = w.slice(), eHistoryInit = eProxy ? eProxy.slice() : [];
-  let yHistory = ys.slice();
 
   // --- Chart-only one-step-fitted curve, in Y-space (not w-space), for
   // every original row -- same fix and same reasoning as fitAR1's own
@@ -4065,35 +4145,6 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     return v;
   }
   function oneStepWForecast(wHist, eHist) { return oneStepWForecastAt(wHist, wHist.length, eHist); }
-  // The one-step history lives across predict() calls and is only EXTENDED as
-  // yHistory grows: the error at position t depends only on w[0..t] and the
-  // errors before it, so appending a row never changes earlier entries. This
-  // replaces rebuilding the whole history (O(n) per call, O(n^2) over a CHECK
-  // window) with an O(1) update, producing bit-identical values.
-  const knownState = { levels: null, eh: [], nextT: Math.max(p, 1) };
-  function appendKnownY(y) {
-    if (!knownState.levels) {
-      knownState.levels = [yHistory];
-      for (let k = 0; k < d; k++) knownState.levels.push(differenceOnceForARIMA(knownState.levels[knownState.levels.length - 1]));
-      return;
-    }
-    yHistory.push(y);
-    for (let k = 1; k <= d; k++) {
-      const prev = knownState.levels[k - 1];
-      knownState.levels[k].push(prev[prev.length - 1] - prev[prev.length - 2]);
-    }
-  }
-  function extendEHistory(wHist) {
-    if (q === 0) return knownState.eh;
-    const eh = knownState.eh;
-    for (let t = knownState.nextT; t < wHist.length; t++) eh.push(wHist[t] - oneStepWForecastAt(wHist, t, eh));
-    if (wHist.length > knownState.nextT) knownState.nextT = wHist.length;
-    return eh;
-  }
-  // Blind multi-step recursion from the end of training, cached and only
-  // extended as far as the furthest step anyone has asked for -- forecastW
-  // used to re-run it (and re-copy the whole history) from scratch on every
-  // call. Same arithmetic in the same order, so identical values.
   const farState = { wh: wHistoryInit.slice(), eh: eHistoryInit.slice(), running: lastLevels.slice(), levelForecasts: [] };
   function levelForecastsUpTo(steps) {
     const { wh, eh, running, levelForecasts } = farState;
@@ -4108,39 +4159,20 @@ function fitARIMA(xs, ys, { p = 1, d = 1, q = 0, shrinkage = 1.5 } = {}) {
     return levelForecasts;
   }
 
-  const predict = (x, knownPrevY) => {
+  const predict = (x, knownPrevY, unused, history) => {
     if (typeof knownPrevY === 'number' && Number.isFinite(knownPrevY)) {
-      if (!knownState.levels) appendKnownY(knownPrevY);
-      if (knownPrevY !== yHistory[yHistory.length - 1]) appendKnownY(knownPrevY); // skip the harness's first call, which just re-reveals the last training point already in yHistory
-      const levels = knownState.levels;
-      const wHist = levels[d];
+      const known = Array.isArray(history) ? history : (knownPrevY !== ys[ys.length - 1] ? [knownPrevY] : []);
+      const levels = [ys.concat(known)];
+      for (let k = 0; k < d; k++) levels.push(differenceOnceForARIMA(levels[k]));
+      const wHist = levels[d], last = levels[0][levels[0].length - 1];
       const minNeededHere = Math.max(p, 1) + (q > 0 ? q : 0);
-      if (wHist.length <= minNeededHere) return yHistory[yHistory.length - 1];
-      const eHist = extendEHistory(wHist);
-      const wForecast = oneStepWForecast(wHist, eHist);
-      let v = wForecast;
+      if (wHist.length <= minNeededHere) return last;
+      const eHist = [];
+      if (q > 0) for (let t = Math.max(p, 1); t < wHist.length; t++) eHist.push(wHist[t] - oneStepWForecastAt(wHist, t, eHist));
+      let v = oneStepWForecast(wHist, eHist);
       for (let k = d - 1; k >= 0; k--) v = levels[k][levels[k].length - 1] + v;
       return v;
     }
-    // Within (or at) the training range: interpolate the real one-step
-    // fitted curve between training rows, instead of the flat-line bug
-    // described above.
-    // "Within training range" and the bracket search below both compare x
-    // against xs[i] assuming xs runs ascending (row 0 = earliest). This
-    // project's own Desmos range shorthand also supports a DESCENDING X
-    // column (e.g. "2026,2025.9167...1991.55", most-recent-first -- see
-    // expandRanges' comment) -- avgStep's sign already reflects that (it's
-    // negative when xs runs high-to-low), so `forward` below just asks
-    // "which direction does row order actually go in X" and flips every
-    // comparison to match, instead of assuming ascending. Without this,
-    // a descending series' `lastX` (xs[n-1], the row-order-wise last point)
-    // is actually the SMALLEST x, so nearly every x the chart asks about
-    // (everything above that minimum) wrongly fell into the blind
-    // extrapolation branch below -- confirmed on "congress poll" (415
-    // monthly rows, descending X): the resulting rawSteps came out wildly
-    // negative (training data was being treated as centuries of
-    // extrapolation in the wrong direction), which the clamp below can't
-    // fully absorb since it's multiplied by that same runaway `frac`.
     const forward = avgStep >= 0;
     if (forward ? x <= lastX : x >= lastX) {
       if (forward ? x <= xs[0] : x >= xs[0]) return oneStepFittedForChart[0];
@@ -4308,9 +4340,10 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     const step2 = fitMultiLinear(X, yTarget2);
     const pairs = X.length, shrink = pairs / (pairs + shrinkage);
     phis = step2.coeffs.slice(0, arLags.length).map(v => v * shrink);
-    thetas = step2.coeffs.slice(arLags.length).map(v => v * shrink);
+    thetas = step2.coeffs.slice(arLags.length).map(v => limitMA(v * shrink));
     const colMeans = Array.from({ length: arLags.length + maLags.length }, (_, j) => meanOf(X.map(row => row[j])));
-    c = meanOf(yTarget2) - colMeans.reduce((sum, m, j) => sum + step2.coeffs[j] * shrink * m, 0);
+    const used = [...phis, ...thetas];
+    c = meanOf(yTarget2) - colMeans.reduce((sum, m, j) => sum + used[j] * m, 0);
   }
 
   // Forecast from the first `end` entries of wHist only (reads wHist[end-lag]),
@@ -4366,7 +4399,6 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
 
   const lastX = xs[n - 1];
   const avgStep = (xs[n - 1] - xs[0]) / (n - 1) || 1;
-  let yHistory = ys.slice();
   const exogAt = row => exogFit ? exogFit.predict(row) : 0;
 
   // Chart-only one-step-fitted curve in original Y units, for every row --
@@ -4386,34 +4418,6 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     }
   }
 
-  // Differencing chain and one-step error history for the known-previous-y
-  // path, kept across predict() calls and only EXTENDED as yHistory grows.
-  // Appending a row never changes earlier entries (each differenced value
-  // depends only on rows up to it; each error only on w[0..t] and earlier
-  // errors), so this replaces rebuilding both from scratch on every call
-  // (O(n) per call, O(n^2) over a CHECK window) with an O(1) update that
-  // produces bit-identical values.
-  const knownState = { levels: null, eh: [], nextT: arLags.length ? maxArLag : 1 };
-  function ensureKnownLevels() {
-    if (knownState.levels) return;
-    knownState.levels = [yHistory];
-    for (const lag of stageLags) knownState.levels.push(diffByLag(knownState.levels[knownState.levels.length - 1], lag));
-  }
-  function pushKnownY(y) {
-    ensureKnownLevels();
-    yHistory.push(y); // levels[0] IS yHistory, so this extends stage 0 too
-    for (let k = 1; k <= L; k++) {
-      const prev = knownState.levels[k - 1], lag = stageLags[k - 1];
-      if (prev.length > lag) knownState.levels[k].push(prev[prev.length - 1] - prev[prev.length - 1 - lag]);
-    }
-  }
-  function extendEHistory(wHist) {
-    if (!maLags.length) return knownState.eh;
-    const eh = knownState.eh;
-    for (let t = knownState.nextT; t < wHist.length; t++) eh.push(wHist[t] - oneStepWForecastAt(wHist, t, eh));
-    if (wHist.length > knownState.nextT) knownState.nextT = wHist.length;
-    return eh;
-  }
   // Blind multi-step recursion from the end of training, cached and only
   // extended as far as the furthest step anyone has asked for. The
   // exogenous contribution is NOT cached here (it depends on the row passed
@@ -4428,21 +4432,17 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
     return baseForecasts;
   }
 
-  const predict = (x, knownPrevY, futureExogRow) => {
+  const predict = (x, knownPrevY, futureExogRow, history) => {
     if (typeof knownPrevY === 'number' && Number.isFinite(knownPrevY)) {
-      ensureKnownLevels();
-      if (knownPrevY !== yHistory[yHistory.length - 1]) pushKnownY(knownPrevY);
-      const adjustLast = !!(exogFit && futureExogRow);
-      // With a future exogenous row the LAST history value is swapped for its
-      // exog-adjusted version on every call, which isn't prefix-stable --
-      // that rare case still rebuilds from scratch exactly as before.
-      const levels = adjustLast ? [yHistory.map((y, i) => i === yHistory.length - 1 ? y - exogFit.predict(futureExogRow) : y)] : knownState.levels;
-      if (adjustLast) for (const lag of stageLags) levels.push(diffByLag(levels[levels.length - 1], lag));
+      const known = Array.isArray(history) ? history : (knownPrevY !== ys[ys.length - 1] ? [knownPrevY] : []);
+      const all = ys.concat(known), last = all[all.length - 1];
+      // with a future exogenous row, the latest value is swapped for its exog-adjusted version
+      const levels = [exogFit && futureExogRow ? all.map((y, i) => i === all.length - 1 ? y - exogFit.predict(futureExogRow) : y) : all];
+      for (const lag of stageLags) levels.push(diffByLag(levels[levels.length - 1], lag));
       const wHist = levels[L];
       const minNeededHere = maxArLag + (maLags.length ? maxMaLag : 0) + 1;
-      if (wHist.length <= minNeededHere) return yHistory[yHistory.length - 1];
-      const eHist = adjustLast ? rebuildEHistory(wHist) : extendEHistory(wHist);
-      let v = oneStepWForecast(wHist, eHist);
+      if (wHist.length <= minNeededHere) return last;
+      let v = oneStepWForecast(wHist, rebuildEHistory(wHist));
       for (let k = L - 1; k >= 0; k--) v = levels[k][levels[k].length - stageLags[k]] + v;
       return v + exogAt(futureExogRow || lastExogRow);
     }
@@ -7252,7 +7252,7 @@ const Regression = {
   fitTheilSen, fitRANSAC, fitRANSACFixedFraction, fitHuber, fitLeastMedianSquares, fitLeastTrimmedSquares,
   fitTukeyBiweight, fitAndrewsSine, fitHampel, formatLinearEquation,
   fitPersistence, formatPersistenceEquation,
-  previousYByX, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, sieveBootstrapSlopeInterval, sieveStretchFactor, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
+  previousYByX, previousHistoryByX, withBendPrior, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, sieveBootstrapSlopeInterval, sieveStretchFactor, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
   fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
@@ -7261,7 +7261,7 @@ const Regression = {
   fitARIMA, formatARIMAEquation, fitARIMAAuto,
   fitSARIMA, formatSARIMAEquation, fitSARIMAAuto, detectSeasonalPeriod,
   fitProphetStyle, formatProphetEquation, fitProphetStyleAuto,
-  computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeR2Weighted, computeR2MultiWeighted,
+  computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeSkillSequential, computeR2Weighted, computeR2MultiWeighted,
   shapiroWilkTest, shapiroWilkWhitenedTest, spreadTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, durbinWatsonGateTest, fitParamCount, whiteTest, knnPredictionInterval,
   welchTTest, recenteredBootstrapMeanDiffTest, grubbsOutlierTest, yuenTrimmedMeansTest, twoSampleMeanTest, formatTwoSampleMeanTest,
   fDistributionCDF, overallFTest, formatFTest,

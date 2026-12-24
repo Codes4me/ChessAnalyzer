@@ -1,0 +1,33 @@
+18 of 73 datasets have x out of order.
+
+dataset                                           rows  steps up  median step  random pair  first step  y-step/noise  noise from
+Rain POE for school                                 13       92%           0%           0%          0%          0.03  repeats  (y is in order)
+pop vs gov seats                                    28       52%           0%           1%          0%          1.42  neighbours
+Epochs vs Test Loss on Teachable Machine            20       95%           4%          31%          7%         33.81  neighbours
+Chess games played that day vs result              184       93%           4%          18%          4%          1.02  repeats
+Python Triangles                                    12       91%           4%           7%          0%         58.72  neighbours
+Stockfish predicting chess results                 103       59%           4%          21%          2%          0.00  repeats
+Georgia compactness, pop_dev, weight                10       56%           8%          38%          5%          1.02  neighbours
+female representation                                5       75%           8%          21%          8%         13.93  neighbours
+living wage over time                               10       11%           9%          27%          5%          1.03  neighbours
+Happiness over time                                 54       55%          10%          13%         10%          0.75  repeats
+system load, mem use, users, degC                   12       45%          14%          29%          1%          0.90  neighbours
+Marble Launcher Angle vs feet launched               8       86%          14%          36%         14%          2.47  neighbours
+fitShare regression                                  8       57%          18%          36%         14%          3.15  neighbours
+Inequality vs avg wealth                           120       50%          19%          20%          8%          0.71  neighbours
+Median to Average salary                            52       51%          24%          35%          0%          1.92  repeats
+ONI half rodriguez                                   8       71%          25%          24%         50%          1.24  neighbours
+uncertainty vs accuracy                             20       53%          25%          29%         11%          0.93  neighbours
+Unemployment vs presidential approval               13       67%          50%          25%         75%          0.10  repeats  (y is in order)
+
+All out-of-order: 18 datasets
+  median step / x range    middle     9%   middle half     4% to    19%
+  first step / x range     middle     6%   middle half     1% to    11%
+  random pair / x range    middle    24%   middle half    18% to    30%
+  y step / noise           middle 1.02   middle half 0.78 to 2.33
+
+Jumping around (30-70% of steps go up): 10 datasets
+  median step / x range    middle    16%   middle half     8% to    23%
+  first step / x range     middle     6%   middle half     1% to    11%
+  random pair / x range    middle    27%   middle half    20% to    34%
+  y step / noise           middle 0.91   middle half 0.72 to 1.32

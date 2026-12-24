@@ -1,0 +1,32 @@
+maybeRobustRefit returns: fit, switched
+
+data.txt (prior learned here) | manual quadratic | 50 datasets
+  score 0.2879 -> 0.4266  change 0.1386  95% range [0.0180, 0.2894]   median skill -0.2934 -> -0.2980   better 29, worse 5
+
+data.txt (prior learned here) | Auto pick | 50 datasets
+  score 0.8510 -> 0.8475  change -0.0035  95% range [-0.0117, 0.0000]   median skill 0.8631 -> 0.8631   better 0, worse 2
+
+new made-up | manual quadratic | 589 datasets
+  score 0.4567 -> 0.5398  change 0.0831  95% range [0.0510, 0.1254]   median skill -0.0041 -> 0.0648   better 310, worse 81
+
+new made-up | Auto pick | 599 datasets
+  score 0.9329 -> 0.9328  change -0.0001  95% range [-0.0018, 0.0002]   median skill 0.9520 -> 0.9510   better 14, worse 7
+
+economic (30 rows) | manual quadratic | 331 datasets
+  score 0.5493 -> 0.5908  change 0.0416  95% range [0.0130, 0.1182]   median skill 0.3527 -> 0.4197   better 202, worse 60
+
+economic (30 rows) | Auto pick | 330 datasets
+  score 0.9475 -> 0.9479  change 0.0004  95% range [-0.0028, 0.0011]   median skill 0.9227 -> 0.9201   better 11, worse 5
+
+Full backtest with the prior in Auto:
+MEDIAN TEST R² ACROSS ALL DATASETS (Auto-selection): -0.3036
+TRIMMED AVERAGE TEST R² (excludes double-MAD outliers from the median above): -0.4165 (60/73 datasets kept)
+  MEDIAN TEST R² (full-variance denominator): 0.9092
+  AVERAGE TEST R² (full-variance denominator): -0.5454
+  TRIMMED AVERAGE TEST R² (full-variance denominator, excludes double-MAD outliers): 0.8482 (65/73 datasets kept)
+MEDIAN SKILL (vs guessing the training average): 0.8731
+MEDIAN SKILL, ADJUSTED FOR TEST SIZE (1 + 2.55 / test rows): 0.8259
+  MEDIAN TEST R², flat persistence (last value):     -2.3218
+  MEDIAN TEST R², drift persistence (trend continued): -3.4815
+  Auto-selection beat BOTH persistence baselines on 50 of 73 datasets
+  current                     0.8482  -0.4165   0

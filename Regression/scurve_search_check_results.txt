@@ -1,0 +1,42 @@
+plain S-curve usual shape: steepness 7.5 (spread 7.4), middle 0.36 (spread 0.71)
+with offset S-curve usual shape: steepness 11.5 (spread 14.8), middle 0.34 (spread 0.42)
+
+########## S-curve WITH OFFSET ##########
+  data.txt (50)                 score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.7720   0.0000               0 /   0                       0 /   0
+    limited search (as before)  0.7996   0.0277               9 /  14                      22 /  21
+    wider limits                0.7922   0.0203              19 /   7                      26 /  18
+    tight limits (steep 2-12)   0.7637  -0.0082               7 /  22                      18 /  25
+    limited search vs tool, where it fits training better (9): test better 6, worse 3;  where training fit is equal (27): better 9, worse 11
+  made-up (593)                 score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.7466   0.0000               0 /   0                       0 /   0
+    limited search (as before)  0.7359  -0.0107             109 / 201                     236 / 259
+    wider limits                0.7280  -0.0186             184 / 114                     262 / 244
+    tight limits (steep 2-12)   0.7262  -0.0205              75 / 322                     208 / 332
+    limited search vs tool, where it fits training better (109): test better 48, worse 56;  where training fit is equal (283): better 128, worse 96
+  economic (331)                score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.6862   0.0000               0 /   0                       0 /   0
+    limited search (as before)  0.7393   0.0531             125 /  54                     155 / 142
+    wider limits                0.7058   0.0196             147 /  47                     150 / 146
+    tight limits (steep 2-12)   0.7248   0.0386             103 / 116                     174 / 130
+    limited search vs tool, where it fits training better (125): test better 69, worse 56;  where training fit is equal (152): better 65, worse 56
+
+########## S-curve PLAIN ##########
+  data.txt (50)                 score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.5862   0.0000               0 /   0                       0 /   0
+    limited search (as before)  0.5597  -0.0264              13 /  23                      18 /  26
+    wider limits                0.6067   0.0205              13 /  19                      21 /  22
+    tight limits (steep 2-12)   0.4988  -0.0874              10 /  32                      15 /  29
+    limited search vs tool, where it fits training better (13): test better 8, worse 5;  where training fit is equal (14): better 5, worse 4
+  made-up (593)                 score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.6580   0.0000               0 /   0                       0 /   0
+    limited search (as before)  0.6250  -0.0330             104 / 291                     190 / 277
+    wider limits                0.6792   0.0212             119 / 235                     215 / 231
+    tight limits (steep 2-12)   0.3409  -0.3171              54 / 429                     182 / 313
+    limited search vs tool, where it fits training better (104): test better 35, worse 44;  where training fit is equal (198): better 72, worse 58
+  economic (331)                score   change   fits training better / worse than tool   test: better / worse
+    tool                        0.4762   0.0000               0 /   0                       0 /   0
+    limited search (as before)  -0.7595  -1.2357              23 / 269                      88 / 214
+    wider limits                0.4313  -0.0449              44 / 210                     127 / 163
+    tight limits (steep 2-12)   -1.0018  -1.4780               5 / 312                      78 / 224
+    limited search vs tool, where it fits training better (23): test better 9, worse 10;  where training fit is equal (39): better 16, worse 12

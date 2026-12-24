@@ -1839,6 +1839,11 @@ document.getElementById('runBtn').addEventListener('click', () => {
         const testR2 = Regression.computeR2Sequential(trainYs[trainYs.length - 1], testXs, testYs, finalFit.predict);
         extraLine = `  R² on the training 70% (${trainLen} rows): ${finalFit.r2.toFixed(4)}\n` +
                     `  R² on the held-out last 30% (${testLen} rows): ${testR2.toFixed(4)}`;
+        const skill = Regression.computeSkillSequential(trainYs, testXs, testYs, finalFit.predict);
+        if (skill) {
+          extraLine += `\n  Skill on those rows (1 = perfect, 0 = no better than guessing the training average): ${skill.skill.toFixed(4)}` +
+                       `\n  Skill adjusted for test size, 1 + 2.55 / ${testLen}: ${skill.adjusted.toFixed(4)}`;
+        }
       }
       extraLine += sortNote;
 
@@ -2321,6 +2326,9 @@ document.getElementById('runBtn').addEventListener('click', () => {
         if (robust.switched) {
           fit = robust.fit;
           robustNote = `\n  Robust refit: ${robust.reason}`;
+        } else if (fit.degree === 2) {
+          fit = Regression.withBendPrior(fit, xs, ys);
+          if (fit.bendPrior) robustNote = '\n  Bend pulled toward the usual value in your datasets (matters most with few or noisy rows).';
         }
       }
 
@@ -2339,16 +2347,94 @@ document.getElementById('runBtn').addEventListener('click', () => {
             weightNote +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
             robustNote +
-            Regression.formatFTest(fTest);
+            (fit.bendPrior ? '' : Regression.formatFTest(fTest)); // the F-test is only valid for a plain least-squares fit
       // Same weighting caveat as the proportional-fit branch above: a
       // flagged gate fallback refits unweighted.
-      ciJob = { fitFn: (rxs, rys) => Regression.runRegression(rxs, rys, { degree: fit.degree }), predict: fit.predict, exactCi: fit.ci };
+      const bend = fit.bendPrior;
+      ciJob = { fitFn: (rxs, rys) => { const f = Regression.runRegression(rxs, rys, { degree: fit.degree }); return bend ? Regression.withBendPrior(f, rxs, rys) : f; }, predict: fit.predict, exactCi: fit.ci };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
   }
-  renderWithCI(out + windowNote + (modelType === 'discrete' ? '' : boundsNote + boundsShapeWarning()) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
+  // Skill for a manually chosen model. The fit shown above uses every row, so for an honest score the
+  // same model is fitted again on the first 70% (in x order) and scored on the last 30%.
+  function holdoutFit(a, b, w) {
+    const R = Regression;
+    switch (modelType) {
+      case 'logistic-curve': return R.maybeRobustRefitLogistic(R.fitLogisticCurve(a, b), a, b).fit;
+      case 'exp-offset': return R.fitExponentialOffset(a, b);
+      case 'trimmed-exp': return R.fitTrimmedExponential(a, b);
+      case 'exponential': return R.fitExponential(a, b);
+      case 'power': return R.fitPower(a, b);
+      case 'logarithmic': return R.fitLogarithmic(a, b);
+      case 'sinusoidal':
+      case 'sinusoidal-trend': {
+        const trend = modelType === 'sinusoidal-trend';
+        const fit = trend ? R.fitSinusoidalTrend(a, b) : R.fitSinusoidal(a, b);
+        if (R.sineWaveEvidence(a, b, fit, { trend }).clear || document.getElementById('alwaysSineChk').checked) return fit;
+        return trend ? R.runRegression(a, b, { degree: 1 }) : R.fitConstantStat(a, b, { stat: 'mean' });
+      }
+      case 'trimmed-logistic': return R.fitTrimmedLogisticCurve(a, b);
+      case 'power-offset': return R.fitPowerOffset(a, b);
+      case 'reciprocal': return R.fitReciprocal(a, b);
+      case 'proportional': {
+        const fit = R.fitProportional(a, b, w);
+        return w ? fit : R.maybeRobustRefitProportional(fit, a, b).fit;
+      }
+      case 'logistic-offset': return R.fitLogisticOffset(a, b);
+      case 'piecewise': return R.fitPiecewiseConstantLinear(a, b);
+      case 'loess': return R.fitLoess(a, b);
+      case 'spline': return R.fitNaturalCubicSpline(a, b);
+      case 'connect-dots': return R.fitConnectDots(a, b);
+      case 'interp-auto': return R.fitInterpolationAuto(a, b);
+      case 'auto-switch': {
+        const noTs = document.getElementById('noTimeSeriesModelsChk').checked;
+        const isTs = c => /^(AR\(|ARMA|ARIMA|SARIMA|persistence|prophet)/i.test(c.name);
+        const base = ModelCandidates.CANDIDATES.filter(c => !noTs || !isTs(c));
+        const candidatePool = boundsSpec
+          ? base.map(c => ({ ...c, fit: (x, y) => R.constrainedFit((p, q) => c.fit(p, q), [x, y], boundsSpec, { sequential: isTs(c) }) }))
+          : base;
+        return ModelCandidates.fitInterpExtrapSwitch(a, b, { candidatePool, interpFit: (p, q) => R.fitInterpolationAuto(p, q) });
+      }
+      case 'constant-stat': return R.fitConstantStat(a, b, { stat: document.getElementById('constStat').value, value: parseFloat(document.getElementById('constFixed').value) });
+      case 'persistence': return R.fitPersistence(a, b);
+      case 'persistence-drift': return R.fitPersistenceDrift(a, b);
+      case 'ar1': return R.fitAR1(a, b);
+      case 'ar2': return R.fitAR2(a, b);
+      case 'arma11': return R.fitARMA11(a, b);
+      case 'arima': return R.fitARIMAAuto(a, b);
+      case 'sarimax': return R.fitSARIMAAuto(a, b);
+      case 'prophet': return R.fitProphetStyleAuto(a, b);
+      default: {
+        if (ROBUST_LINE_MODELS[modelType]) return ROBUST_LINE_MODELS[modelType].fit(a, b);
+        if (modelType !== 'continuous' && modelType !== 'trend') return null;
+        const fit = R.runRegression(a, b, { degree: degreeVal === 'auto' ? null : parseInt(degreeVal, 10), weights: w });
+        if (w) return fit;
+        const robust = R.maybeRobustRefit(fit, a, b, fit.degree);
+        return !robust.switched && fit.degree === 2 ? R.withBendPrior(fit, a, b) : robust.fit;
+      }
+    }
+  }
+  function holdoutSkillText() {
+    if (modelType === 'auto' || modelType === 'discrete' || out.includes('Error: ')) return '';
+    const order = xs.map((_, i) => i).sort((i, j) => xs[i] - xs[j] || i - j);
+    const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]), sw = weights && order.map(i => weights[i]);
+    const trainLen = Math.floor(sx.length * 0.7), testLen = sx.length - trainLen;
+    const head = '\n\n  Held-out check (same model refitted on the first 70%, scored on the last 30%):';
+    if (trainLen < 2 || testLen < 2) return `${head} not enough rows.`;
+    try {
+      const fit = holdoutFit(sx.slice(0, trainLen), sy.slice(0, trainLen), sw && sw.slice(0, trainLen));
+      if (!fit) return '';
+      const skill = Regression.computeSkillSequential(sy.slice(0, trainLen), sx.slice(trainLen), sy.slice(trainLen), fit.predict);
+      if (!skill || !Number.isFinite(skill.skill)) return `${head} skill cannot be worked out for these rows.`;
+      return `${head}\n  Skill (1 = perfect, 0 = no better than guessing the training average): ${skill.skill.toFixed(4)}` +
+             `\n  Skill adjusted for test size, 1 + 2.55 / ${testLen}: ${skill.adjusted.toFixed(4)}`;
+    } catch (e) {
+      return `${head} could not fit on the first 70% (${e.message})`;
+    }
+  }
+  renderWithCI(out + holdoutSkillText() + windowNote + (modelType === 'discrete' ? '' : boundsNote + boundsShapeWarning()) + logNoteText + residualDiagnosticsText(), ciJob, xs, ys);
 });
 
 // Scrolling the mouse wheel over a focused number input normally nudges its

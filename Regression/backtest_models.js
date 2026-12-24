@@ -234,8 +234,10 @@ function evaluateDataset(group, selectionOptions = {}) {
     persistenceDriftR2 = Regression.computeR2(testXs, testYs, driftFit.predict);
   } catch (e) { /* leave null — e.g. every training X identical */ }
 
+  const skill = Regression.computeSkillSequential(trainYs, testXs, testYs, finalFit.predict);
+
   return {
-    title: group.title, n, fitLen: selection.fitLen, checkLen: selection.checkLen, testLen,
+    title: group.title, n, adjustedSkill: skill && skill.adjusted, skill: skill && skill.skill, fitLen: selection.fitLen, checkLen: selection.checkLen, testLen,
     model: selection.name, fitR2: selection.fitR2, checkR2: selection.checkR2, testR2, testR2FullVariance,
     persistenceR2, persistenceDriftR2,
     beatsPersistence: persistenceR2 === null ? null : testR2 > Math.max(persistenceR2, persistenceDriftR2 ?? -Infinity),
@@ -315,6 +317,12 @@ function main() {
   lines.push(`  AVERAGE TEST R² (full-variance denominator): ${averageTestR2FullVariance === null ? 'n/a' : averageTestR2FullVariance.toFixed(4)}`);
   lines.push(`  TRIMMED AVERAGE TEST R² (full-variance denominator, excludes double-MAD outliers): ${trimmedAverageTestR2FullVariance.value === null ? 'n/a' : trimmedAverageTestR2FullVariance.value.toFixed(4)} (${trimmedAverageTestR2FullVariance.kept}/${trimmedAverageTestR2FullVariance.total} datasets kept)`);
   lines.push('');
+  const skills = evaluated.filter(r => r.skill !== null);
+  if (skills.length) {
+    lines.push(`MEDIAN SKILL (vs guessing the training average): ${median(skills.map(r => r.skill)).toFixed(4)}`);
+    lines.push(`MEDIAN SKILL, ADJUSTED FOR TEST SIZE (1 + 2.55 / test rows): ${median(skills.map(r => r.adjustedSkill)).toFixed(4)}`);
+    lines.push('');
+  }
   lines.push('Persistence baselines (standard time-series sanity check — do nothing but');
   lines.push('carry the last training value forward, or continue its trend, and see how');
   lines.push('that scores on the same held-out test set):');

@@ -277,6 +277,11 @@ const CANDIDATES = [
   // its CHECK-window R² is worse than plain AR(1)'s, not better. Also kept
   // as a library function, also left out of the pool.
   //
+  // Retested 2026-12-24 after AR(2)/ARMA predict() was fixed to use the previous real value (the numbers
+  // above came from before that fix): still left out. datasets/data.txt backtest main score 0.8569
+  // current, 0.8439 with AR(2), 0.8563 with ARMA; AR(2) gained a little on made-up series (+0.004), not
+  // clearly on economic ones (ar2_arma_pool_test.js).
+  //
   // Alternative priors for AR(1)'s existing shrinkage were swept too
   // (shrink-toward-a-nonzero-target, a hard |phi| clip instead of
   // shrinkage, shrink-then-clip) — none beat the current shrink-toward-0,
@@ -599,7 +604,8 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
       // (Bachelor degree men salary: z 10.1 / 21.5 against a limit of 10, check R2 0.78 / 0.82, the best by far).
       // Every other model ignores the extra argument. On 380 real series: +0.078 held-out R2 [0.044, 0.120].
       const checkPrevYs = RegressionLib.previousYByX(lastFitY, checkXs, checkYs);
-      const zCheck = Math.max(...checkXs.map((x, i) => Math.abs(checkYs[i] - fit.predict(x, checkPrevYs[i])) / fitResidualStd));
+      const checkHist = RegressionLib.previousHistoryByX(checkXs, checkPrevYs);
+      const zCheck = Math.max(...checkXs.map((x, i) => Math.abs(checkYs[i] - fit.predict(x, checkPrevYs[i], undefined, checkHist[i])) / fitResidualStd));
 
       // Derivative gate: z_check can only see what happens inside the
       // narrow CHECK window — it has no way to catch a candidate that looks
@@ -1003,12 +1009,12 @@ function fitInterpExtrapSwitch(xs, ys, { c = 13, candidatePool = CANDIDATES, int
     if (extrap === null || past === 0 || !Number.isFinite(extrap.predict(x))) return 0;
     return spacing > 0 ? Math.min(1, past / (2 * c * spacing)) : 1;
   };
-  const predict = (x, knownPrevY) => {
+  const predict = (x, knownPrevY, ...more) => {
     const w = extrapShare(x);
-    if (w === 0) return interp.predict(x, knownPrevY);
-    const e = extrap.predict(x, knownPrevY);
+    if (w === 0) return interp.predict(x, knownPrevY, ...more);
+    const e = extrap.predict(x, knownPrevY, ...more);
     if (w === 1) return e;
-    const i = interp.predict(x, knownPrevY);
+    const i = interp.predict(x, knownPrevY, ...more);
     return Number.isFinite(i) ? (1 - w) * i + w * e : e;
   };
   return { type: 'interp-extrap-switch', c, lo, hi, interp, extrap, extrapName, extrapShare, predict };

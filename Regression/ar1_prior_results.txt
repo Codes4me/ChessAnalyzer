@@ -1,0 +1,32 @@
+
+your data.txt (prior came from here) | AR(1) | 50 datasets, 41 kept
+  trimmed score 0.8872 -> 0.8981  change 0.0108  95% range [-0.0062, 0.0451]
+  median skill 0.8531 -> 0.8482  better 27, worse 14
+
+your data.txt (prior came from here) | Auto pick | 50 datasets, 46 kept
+  trimmed score 0.8494 -> 0.8490  change -0.0003  95% range [-0.0037, 0.0031]
+  median skill 0.8791 -> 0.8631  better 7, worse 6
+
+fresh made-up series | AR(1) | 597 datasets, 496 kept
+  trimmed score 0.9734 -> 0.9758  change 0.0024  95% range [0.0010, 0.0040]
+  median skill 0.9616 -> 0.9653  better 240, worse 149
+
+fresh made-up series | Auto pick | 599 datasets, 512 kept
+  trimmed score 0.9246 -> 0.9296  change 0.0050  95% range [-0.0015, 0.0092]
+  median skill 0.9367 -> 0.9493  better 132, worse 76
+
+economic series, 30 rows each | AR(1) | 324 datasets, 292 kept
+  trimmed score 0.9562 -> 0.9613  change 0.0051  95% range [0.0012, 0.0080]
+  median skill 0.9508 -> 0.9503  better 195, worse 92
+
+economic series, 30 rows each | Auto pick | 330 datasets, 271 kept
+  trimmed score 0.9393 -> 0.9416  change 0.0023  95% range [-0.0014, 0.0075]
+  median skill 0.9140 -> 0.9172  better 89, worse 73
+
+economic series, 100 rows each | AR(1) | 171 datasets, 152 kept
+  trimmed score 0.9861 -> 0.9865  change 0.0004  95% range [0.0001, 0.0006]
+  median skill 0.9743 -> 0.9748  better 49, worse 10
+
+economic series, 100 rows each | Auto pick | 171 datasets, 147 kept
+  trimmed score 0.9841 -> 0.9846  change 0.0005  95% range [-0.0001, 0.0009]
+  median skill 0.9740 -> 0.9737  better 51, worse 12

@@ -1,0 +1,38 @@
+396 datasets
+
+A) Worked out on a random half, checked on the other half (500 times): typical miss in the median
+   full-variance, as is               0.544   (9 in 10 under 0.588)
+   full-variance, per-row formula     0.167   (9 in 10 under 0.209)
+   full-variance, add a number        0.038   (9 in 10 under 0.115)
+   full-variance, stretch             0.042   (9 in 10 under 0.096)
+   full-variance, match ranks         0.043   (9 in 10 under 0.102)
+   skill, as is                       0.025   (9 in 10 under 0.052)
+   skill, add a number                0.023   (9 in 10 under 0.054)
+   skill, stretch                     0.024   (9 in 10 under 0.058)
+   skill, match ranks                 0.020   (9 in 10 under 0.051)
+
+B) Leave one collection out: corrected median minus raw median on the group left out
+                                             data.txt           dated          tables   worst
+   raw R2 median of the group                   0.777           0.379          -0.003
+   full-variance, as is                        +0.183          +0.473          +0.727   0.727
+   full-variance, per-row formula              +0.098          +0.128          +0.101   0.128
+   full-variance, add a number                 -0.395          -0.253          +0.314   0.395
+   full-variance, stretch                      +0.056          -0.034          -0.151   0.151
+   full-variance, match ranks                  +0.054          -0.109          -0.040   0.109
+   skill, as is                                +0.077          +0.034          +0.011   0.077
+   skill, add a number                         +0.090          -0.060          -0.025   0.090
+   skill, stretch                              +0.079          -0.032          -0.059   0.079
+   skill, match ranks                          +0.084          -0.024          -0.042   0.084
+
+C) Leave one size group out: corrected median minus raw median on the group left out
+                                           10-29 rows    100-299 rows      30-99 rows       300+ rows   worst
+   raw R2 median of the group                   0.260           0.174          -0.034           0.634
+   full-variance, as is                        +0.648          +0.622          +0.821          +0.259   0.821
+   full-variance, per-row formula              +0.481          +0.152          +0.323          +0.011   0.481
+   full-variance, add a number                 +0.115          +0.247          +0.286          -0.405   0.405
+   full-variance, stretch                      +0.363          -0.048          +0.102          -0.133   0.363
+   full-variance, match ranks                  +0.394          -0.114          +0.187          -0.091   0.394
+   skill, as is                                +0.281          +0.035          +0.065          -0.002   0.281
+   skill, add a number                         +0.277          +0.048          +0.024          -0.059   0.277
+   skill, stretch                              +0.279          +0.055          +0.004          -0.029   0.279
+   skill, match ranks                          +0.289          -0.007          +0.031          -0.042   0.289

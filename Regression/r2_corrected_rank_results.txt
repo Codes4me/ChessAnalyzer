@@ -1,0 +1,49 @@
+73 datasets, 27 versions, 300 random half splits.
+agree = rank agreement between halves of each version's gain (1 = same, 0 = luck). same winner = the best version on one half beats "current" on the other half.
+
+score             way to average                      current  kept   agree   winner beats current on other half / loses
+raw R2            plain average                       -197.735    73  -0.043   66% / 28%
+raw R2            median                               -0.304    73   0.291   42% / 13%
+raw R2            low-side trim, majority flag         -0.146    58   0.318   30% / 25%
+raw R2            tail-quantile trim, each version     -0.374    61   0.216   36% / 27%
+raw R2            tail-quantile low side, majority     -0.374    61   0.313   31% / 22%
+full-variance R2  plain average                         0.725    73   0.180   14% / 67%
+full-variance R2  median                                0.909    73   0.434   33% / 24%
+full-variance R2  low-side trim, majority flag          0.859    65   0.319   10% / 78%
+full-variance R2  tail-quantile trim, each version      0.850    66   0.103   32% / 64%
+full-variance R2  tail-quantile low side, majority      0.850    66   0.334   20% / 69%
+skill score       plain average                         0.447    73   0.197   18% / 64%
+skill score       median                                0.885    73   0.403   31% / 27%
+skill score       low-side trim, majority flag          0.672    69   0.334   15% / 72%
+skill score       tail-quantile trim, each version      0.672    69   0.028   39% / 58%
+skill score       tail-quantile low side, majority      0.672    69   0.343   22% / 66%
+skill, 1+2.55/t   plain average                         0.230    73   0.181   16% / 65%
+skill, 1+2.55/t   median                                0.846    73   0.410   31% / 27%
+skill, 1+2.55/t   low-side trim, majority flag          0.574    68   0.357   8% / 78%
+skill, 1+2.55/t   tail-quantile trim, each version      0.574    68   0.096   28% / 68%
+skill, 1+2.55/t   tail-quantile low side, majority      0.574    68   0.348   9% / 77%
+full-var, 1+23.27/sqrt tplain average                        -2.045    73   0.169   14% / 66%
+full-var, 1+23.27/sqrt tmedian                                0.219    73   0.406   33% / 27%
+full-var, 1+23.27/sqrt tlow-side trim, majority flag         -0.095    63   0.357   9% / 72%
+full-var, 1+23.27/sqrt ttail-quantile trim, each version     -0.164    64   0.311   51% / 44%
+full-var, 1+23.27/sqrt ttail-quantile low side, majority     -0.164    64   0.339   8% / 77%
+full-var, 2.99+5.31/sqrt tplain average                        -0.453    73   0.173   14% / 66%
+full-var, 2.99+5.31/sqrt tmedian                                0.543    73   0.430   34% / 24%
+full-var, 2.99+5.31/sqrt tlow-side trim, majority flag          0.366    64   0.333   7% / 79%
+full-var, 2.99+5.31/sqrt ttail-quantile trim, each version      0.320    65   0.202   35% / 61%
+full-var, 2.99+5.31/sqrt ttail-quantile low side, majority      0.272    66   0.314   7% / 81%
+
+Cross check (row: score used to rank on one half; column: score that judges on the other half)
+                                      (1)    (2)    (3)    (4)    (5)    (6)    (7)    (8)    (9)   (10)   (11)   (12)   average over the other scores
+(1) raw R2, median                   0.29   0.24   0.34   0.26   0.34   0.24   0.35   0.25   0.35   0.28   0.36   0.27       0.305
+(2) raw R2, low-side trim            0.24   0.32   0.27   0.33   0.26   0.33   0.29   0.34   0.30   0.34   0.30   0.33       0.310
+(3) full-variance R2, median         0.34   0.27   0.43   0.25   0.42   0.20   0.43   0.22   0.42   0.25   0.43   0.25       0.323
+(4) full-variance R2, low-side trim   0.26   0.33   0.25   0.32   0.23   0.33   0.25   0.34   0.26   0.34   0.27   0.33       0.293
+(5) skill score, median              0.34   0.26   0.42   0.23   0.40   0.18   0.41   0.20   0.40   0.23   0.41   0.23       0.312
+(6) skill score, low-side trim       0.24   0.33   0.20   0.33   0.18   0.33   0.20   0.35   0.22   0.34   0.23   0.33       0.276
+(7) skill, 1+2.55/t, median          0.35   0.29   0.43   0.25   0.41   0.20   0.41   0.22   0.41   0.26   0.42   0.25       0.327
+(8) skill, 1+2.55/t, low-side trim   0.25   0.34   0.22   0.34   0.20   0.35   0.22   0.36   0.23   0.36   0.24   0.34       0.287
+(9) full-var, 1+23.27/sqrt t, median   0.35   0.30   0.42   0.26   0.40   0.22   0.41   0.23   0.41   0.27   0.42   0.27       0.329
+(10) full-var, 1+23.27/sqrt t, low-side trim   0.28   0.34   0.25   0.34   0.23   0.34   0.26   0.36   0.27   0.36   0.28   0.34       0.302
+(11) full-var, 2.99+5.31/sqrt t, median   0.36   0.30   0.43   0.27   0.41   0.23   0.42   0.24   0.42   0.28   0.43   0.28       0.336
+(12) full-var, 2.99+5.31/sqrt t, low-side trim   0.27   0.33   0.25   0.33   0.23   0.33   0.25   0.34   0.27   0.34   0.28   0.33       0.296

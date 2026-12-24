@@ -1,0 +1,30 @@
+
+=== data.txt (50 datasets) ===
+  current   score 0.8477  change 0.0000 [0.0000, 0.0000]  med skill 0.8631  better 0 worse 0  picked 0
+  + AR(2)   score 0.8413  change -0.0064 [-0.0198, 0.0000]  med skill 0.8631  better 0 worse 2  picked 3
+  + ARMA    score 0.8469  change -0.0008 [-0.0025, 0.0000]  med skill 0.8631  better 0 worse 2  picked 5
+  + both    score 0.8406  change -0.0071 [-0.0211, -0.0001]  med skill 0.8631  better 0 worse 4  picked 6
+
+=== made-up series (599 datasets) ===
+  current   score 0.9361  change 0.0000 [0.0000, 0.0000]  med skill 0.9520  better 0 worse 0  picked 0
+  + AR(2)   score 0.9401  change 0.0040 [0.0013, 0.0075]  med skill 0.9524  better 21 worse 15  picked 46
+  + ARMA    score 0.9236  change -0.0125 [-0.0379, 0.0012]  med skill 0.9510  better 15 worse 22  picked 47
+  + both    score 0.9394  change 0.0033 [0.0002, 0.0077]  med skill 0.9524  better 29 worse 27  picked 71
+
+=== economic, 30 rows (330 datasets) ===
+  current   score 0.9427  change 0.0000 [0.0000, 0.0000]  med skill 0.9227  better 0 worse 0  picked 0
+  + AR(2)   score 0.9485  change 0.0058 [-0.0009, 0.0155]  med skill 0.9309  better 15 worse 17  picked 35
+  + ARMA    score 0.9466  change 0.0040 [-0.0016, 0.0139]  med skill 0.9187  better 8 worse 19  picked 29
+  + both    score 0.9474  change 0.0047 [-0.0025, 0.0149]  med skill 0.9249  better 17 worse 27  picked 48
+
+=== economic, 100 rows (171 datasets) ===
+  current   score 0.9867  change 0.0000 [0.0000, 0.0000]  med skill 0.9749  better 0 worse 0  picked 0
+  + AR(2)   score 0.9867  change -0.0000 [-0.0001, -0.0000]  med skill 0.9748  better 0 worse 1  picked 7
+  + ARMA    score 0.9867  change -0.0000 [-0.0001, 0.0000]  med skill 0.9749  better 0 worse 2  picked 8
+  + both    score 0.9867  change -0.0000 [-0.0001, -0.0000]  med skill 0.9748  better 0 worse 1  picked 9
+
+=== Full backtest on data.txt ===
+  current   main score 0.8569  median skill 0.8731  size-adjusted 0.8259  median full-var 0.9092  AR(2)/ARMA picks 0
+  + AR(2)   main score 0.8439  median skill 0.8731  size-adjusted 0.8242  median full-var 0.9092  AR(2)/ARMA picks 3
+  + ARMA    main score 0.8563  median skill 0.8731  size-adjusted 0.8274  median full-var 0.9052  AR(2)/ARMA picks 5
+  + both    main score 0.8433  median skill 0.8731  size-adjusted 0.8242  median full-var 0.9052  AR(2)/ARMA picks 6

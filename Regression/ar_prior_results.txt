@@ -1,0 +1,91 @@
+Prior learned from the real datasets: ari0: centre -0.21, spread 0.46 (50); arimaMA: centre -0.59, spread 0.41 (32); ari1: centre -0.23, spread 0.27 (50); armaAR: centre 0.72, spread 0.36 (49); armaMA: centre -0.12, spread 0.56 (49); ar1: centre 0.81, spread 0.24 (50); ar2a: centre 0.60, spread 0.73 (50); ar2b: centre -0.00, spread 0.34 (50)
+
+=== ARIMA, real: 34 datasets, 31 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.8398           0.0000   [0.0000, 0.0000]    0.8272        0      0     0
+no shrinking                  0.8499           0.0101   [-0.0008, 0.0223]    0.8267       23      3     5
+corpus prior                  0.8419           0.0021   [-0.0105, 0.0172]    0.8251       26      6     5
+centre 0, spread 0.25         0.8368          -0.0030   [-0.0117, 0.0037]    0.8335       25     11     5
+centre 0, spread 0.5          0.8364          -0.0034   [-0.0121, 0.0010]    0.8279       25      7     3
+centre 0, spread 1            0.8394          -0.0004   [-0.0021, 0.0007]    0.8270       23      1     5
+
+=== ARMA(1,1), real: 49 datasets, 43 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.7022           0.0000   [0.0000, 0.0000]    0.3022        0      0     0
+no shrinking                  0.6195          -0.0827   [-0.1791, 0.0244]    0.1458       49     19    16
+corpus prior                  0.6731          -0.0292   [-0.0766, 0.0257]    0.2597       49     20    17
+centre 0, spread 0.25         0.6950          -0.0072   [-0.0164, -0.0004]    0.3391       49     13    22
+centre 0, spread 0.5          0.6948          -0.0074   [-0.0402, 0.0351]    0.2564       49     12    20
+centre 0, spread 1            0.6593          -0.0429   [-0.0932, 0.0283]    0.2634       49     19    15
+
+=== AR(1), real: 50 datasets, 46 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.8465           0.0000   [0.0000, 0.0000]    0.8531        0      0     0
+no shrinking                  0.8506           0.0042   [-0.0113, 0.0162]    0.8476       50     26     8
+corpus prior                  0.8567           0.0102   [-0.0076, 0.0454]    0.8480       50     27    14
+centre 0, spread 0.25         0.8210          -0.0255   [-0.0432, -0.0084]    0.7913       50     11    25
+centre 0, spread 0.5          0.8432          -0.0033   [-0.0128, 0.0043]    0.8140       50     16    16
+centre 0, spread 1            0.8489           0.0024   [-0.0112, 0.0121]    0.8351       50     22     8
+
+=== AR(2), real: 49 datasets, 43 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.6973           0.0000   [0.0000, 0.0000]    0.2388        0      0     0
+no shrinking                  0.7125           0.0152   [-0.0197, 0.0577]    0.2023       49     22    14
+corpus prior                 -1.3211          -2.0184   [-5.4057, 0.0261]    0.1303       49     17    19
+centre 0, spread 0.25         0.6588          -0.0384   [-0.0790, 0.0037]    0.2287       49     16    23
+centre 0, spread 0.5          0.7063           0.0090   [-0.0197, 0.0443]    0.2415       49     17    17
+centre 0, spread 1            0.7117           0.0144   [-0.0187, 0.0554]    0.2009       49     21    12
+
+=== Auto pick, real: 50 datasets, 46 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.8494           0.0000   [0.0000, 0.0000]    0.8791        0      0     0
+no shrinking                  0.8491          -0.0003   [-0.0053, 0.0043]    0.8631       19      7     4
+corpus prior                  0.8488          -0.0006   [-0.0043, 0.0032]    0.8631       22      7     8
+centre 0, spread 0.25         0.8416          -0.0077   [-0.0227, 0.0007]    0.8377       20      4     7
+centre 0, spread 0.5          0.8490          -0.0003   [-0.0034, 0.0025]    0.8630       19      5     5
+centre 0, spread 1            0.8499           0.0006   [-0.0039, 0.0050]    0.8631       20      7     4
+
+=== ARIMA, made-up: 403 datasets, 346 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.9775           0.0000   [0.0000, 0.0000]    0.9869        0      0     0
+no shrinking                  0.9761          -0.0014   [-0.0026, -0.0005]    0.9869      357     18    95
+corpus prior                  0.9772          -0.0003   [-0.0011, 0.0006]    0.9861      366     64    65
+centre 0, spread 0.25         0.9782           0.0007   [0.0002, 0.0013]    0.9864      367    117    46
+centre 0, spread 0.5          0.9772          -0.0004   [-0.0009, 0.0003]    0.9865      355     41    52
+centre 0, spread 1            0.9766          -0.0010   [-0.0022, 0.0000]    0.9869      356     14    76
+
+=== ARMA(1,1), made-up: 590 datasets, 518 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.7722           0.0000   [0.0000, 0.0000]    0.5288        0      0     0
+no shrinking                  0.7394          -0.0328   [-0.0565, -0.0174]    0.3769      586    251   295
+corpus prior                  0.7572          -0.0150   [-0.0315, -0.0037]    0.4291      586    267   286
+centre 0, spread 0.25         0.7677          -0.0045   [-0.0080, 0.0002]    0.5174      586    228   293
+centre 0, spread 0.5          0.7669          -0.0053   [-0.0155, 0.0027]    0.4244      586    244   279
+centre 0, spread 1            0.7498          -0.0224   [-0.0412, -0.0098]    0.4002      586    249   280
+
+=== AR(1), made-up: 596 datasets, 528 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.9640           0.0000   [0.0000, 0.0000]    0.9539        0      0     0
+no shrinking                  0.9661           0.0021   [0.0002, 0.0043]    0.9572      596    243   144
+corpus prior                  0.9682           0.0042   [0.0026, 0.0062]    0.9596      596    247   139
+centre 0, spread 0.25         0.9525          -0.0115   [-0.0148, -0.0083]    0.9394      596     63   247
+centre 0, spread 0.5          0.9639          -0.0000   [-0.0012, 0.0013]    0.9509      596    163   169
+centre 0, spread 1            0.9658           0.0018   [0.0001, 0.0037]    0.9553      596    230   130
+
+=== AR(2), made-up: 595 datasets, 515 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.7619           0.0000   [0.0000, 0.0000]    0.4661        0      0     0
+no shrinking                  0.8177           0.0558   [0.0371, 0.0736]    0.5951      590    323   228
+corpus prior                 -1.7151          -2.4770   [-5.2243, -0.6571]    0.2027      591    230   317
+centre 0, spread 0.25         0.5111          -0.2509   [-0.4740, -0.1031]    0.3380      590    234   332
+centre 0, spread 0.5          0.7968           0.0349   [0.0178, 0.0501]    0.5187      590    290   254
+centre 0, spread 1            0.8196           0.0577   [0.0404, 0.0745]    0.5949      590    323   220
+
+=== Auto pick, made-up: 597 datasets, 497 kept ===
+rule                      trimmed full-var  vs current  95% range           median skill  changed better worse
+current                       0.9477           0.0000   [0.0000, 0.0000]    0.9409        0      0     0
+no shrinking                  0.9449          -0.0028   [-0.0121, 0.0068]    0.9375      382    116   101
+corpus prior                  0.9553           0.0076   [0.0024, 0.0152]    0.9432      399    137    99
+centre 0, spread 0.25         0.9267          -0.0211   [-0.0430, -0.0035]    0.9375      363     63   105
+centre 0, spread 0.5          0.9529           0.0051   [-0.0003, 0.0119]    0.9381      372     77   100
+centre 0, spread 1            0.9473          -0.0005   [-0.0094, 0.0082]    0.9382      378    108    92

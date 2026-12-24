@@ -1,0 +1,324 @@
+
+=== Auto pick, no time series: 39 datasets, 33 kept (planted: 37, 31 kept) ===
+rule                                        real: vs none  better worse removed | planted: vs none  found  good removed
+no removal                                     0.0000        0     0    0.0% |         0.0000       0%       0.0%
+mad resid: fixed cutoff                        0.0023       13    15   15.2% |         0.0109      95%      15.3%
+mad resid: low R2, strength 0.5               -0.0009       11    15   12.6% |         0.0131      95%      12.6%
+mad resid: low R2, strength 1                  0.0037       10    13   11.7% |         0.0137      93%      11.5%
+mad resid: low R2, strength 2                  0.0116        9    12   10.3% |         0.0195      86%      10.4%
+mad resid: high noise, strength 0.5            0.0043       12    15   13.3% |         0.0108      94%      13.2%
+mad resid: high noise, strength 1              0.0018       12    13   12.0% |         0.0145      93%      11.9%
+mad resid: high noise, strength 2              0.0061       10    12   10.3% |         0.0080      89%      10.7%
+mad resid: no removal if R2 < 0.5             -0.0051        6     7   12.1% |         0.0040      47%      10.8%
+tailq resid: fixed cutoff                      0.0076        7    11    6.1% |         0.0184      91%       5.8%
+tailq resid: low R2, strength 0.5              0.0108        6     8    5.4% |         0.0147      87%       5.0%
+tailq resid: low R2, strength 1                0.0101        6     5    4.7% |         0.0182      79%       4.8%
+tailq resid: low R2, strength 2                0.0104        4     1    4.4% |         0.0126      62%       4.6%
+tailq resid: high noise, strength 0.5          0.0096        5    10    5.4% |         0.0134      89%       5.1%
+tailq resid: high noise, strength 1            0.0102        6     6    4.7% |         0.0151      83%       4.9%
+tailq resid: high noise, strength 2            0.0120        4     2    4.2% |         0.0102      73%       4.6%
+tailq resid: no removal if R2 < 0.5            0.0001        4     3    4.6% |         0.0027      45%       4.7%
+tailq value+resid: fixed cutoff                0.0069        4     6    3.3% |         0.0140      43%       2.9%
+tailq value+resid: low R2, strength 0.5        0.0101        2     4    2.8% |         0.0128      32%       2.4%
+tailq value+resid: low R2, strength 1          0.0094        2     2    2.1% |         0.0164      20%       2.2%
+tailq value+resid: low R2, strength 2          0.0101        1     1    1.9% |         0.0109       8%       2.2%
+tailq value+resid: high noise, strength 0.5    0.0106        3     4    2.8% |         0.0136      38%       2.5%
+tailq value+resid: high noise, strength 1      0.0094        3     3    2.2% |         0.0144      31%       2.3%
+tailq value+resid: high noise, strength 2      0.0100        1     1    1.9% |         0.0101      19%       2.2%
+tailq value+resid: no removal if R2 < 0.5      0.0006        2     0    2.0% |        -0.0012       4%       2.2%
+
+Strength chosen only on other datasets (average gain on datasets not used to choose):
+  real    mad resid            vs fixed -0.0035   vs no removal 0.0044   most often picked: low R2, strength 2 53%, high noise, strength 0.5 12%, fixed cutoff 12%
+  real    tailq resid          vs fixed -0.0055   vs no removal 0.0083   most often picked: high noise, strength 2 46%, fixed cutoff 22%, low R2, strength 0.5 11%
+  real    tailq value+resid    vs fixed -0.0118   vs no removal 0.0029   most often picked: high noise, strength 0.5 29%, no removal if R2 < 0.5 27%, fixed cutoff 20%
+  planted mad resid            vs fixed 0.0002   vs no removal 0.0106   most often picked: low R2, strength 2 37%, high noise, strength 1 23%, low R2, strength 0.5 18%
+  planted tailq resid          vs fixed -0.0046   vs no removal 0.0166   most often picked: fixed cutoff 66%, low R2, strength 1 26%, low R2, strength 0.5 4%
+  planted tailq value+resid    vs fixed -0.0064   vs no removal 0.0142   most often picked: fixed cutoff 47%, low R2, strength 1 34%, high noise, strength 1 8%
+
+By shape of FULL data residuals, real (average change vs no removal; better/worse)
+  Cauchy (3 datasets)
+    mad resid: fixed cutoff                        0.0203   median   0.0005   1/1
+    mad resid: low R2, strength 1                  0.0101   median   0.0005   1/1
+    mad resid: high noise, strength 1              0.0148   median   0.0054   2/0
+    tailq resid: fixed cutoff                      0.0014   median   0.0005   1/0
+    tailq resid: low R2, strength 1                0.0014   median   0.0005   1/0
+    tailq resid: high noise, strength 1            0.0000   median   0.0000   0/0
+    tailq value+resid: fixed cutoff                0.0002   median   0.0000   0/0
+    tailq value+resid: low R2, strength 1          0.0002   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (20 datasets)
+    mad resid: fixed cutoff                        0.0082   median   0.0001   8/5
+    mad resid: low R2, strength 1                  0.0029   median   0.0000   5/3
+    mad resid: high noise, strength 1              0.0025   median   0.0000   6/4
+    tailq resid: fixed cutoff                     -0.0027   median   0.0000   2/2
+    tailq resid: low R2, strength 1                0.0004   median   0.0000   1/0
+    tailq resid: high noise, strength 1            0.0018   median   0.0000   2/0
+    tailq value+resid: fixed cutoff               -0.0045   median   0.0000   0/2
+    tailq value+resid: low R2, strength 1         -0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Laplace (4 datasets)
+    mad resid: fixed cutoff                       -0.0306   median  -0.0010   0/2
+    mad resid: low R2, strength 1                 -0.0062   median  -0.0039   0/3
+    mad resid: high noise, strength 1             -0.0273   median  -0.0029   0/3
+    tailq resid: fixed cutoff                     -0.0060   median  -0.0035   0/2
+    tailq resid: low R2, strength 1               -0.0018   median   0.0000   0/1
+    tailq resid: high noise, strength 1           -0.0061   median  -0.0035   0/2
+    tailq value+resid: fixed cutoff               -0.0043   median   0.0000   0/1
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1     -0.0044   median   0.0000   0/1
+  Student-t (6 datasets)
+    mad resid: fixed cutoff                       -0.0046   median  -0.0180   2/4
+    mad resid: low R2, strength 1                  0.0096   median  -0.0067   2/3
+    mad resid: high noise, strength 1              0.0121   median  -0.0067   2/3
+    tailq resid: fixed cutoff                      0.0539   median  -0.0038   2/4
+    tailq resid: low R2, strength 1                0.0545   median   0.0007   3/2
+    tailq resid: high noise, strength 1            0.0545   median   0.0007   3/2
+    tailq value+resid: fixed cutoff                0.0561   median  -0.0011   2/3
+    tailq value+resid: low R2, strength 1          0.0515   median   0.0000   1/2
+    tailq value+resid: high noise, strength 1      0.0544   median   0.0004   2/2
+
+By shape of FULL data residuals, planted (average change vs no removal; better/worse)
+  Cauchy (3 datasets)
+    mad resid: fixed cutoff                        0.0202   median   0.0110   2/0
+    mad resid: low R2, strength 1                  0.0193   median   0.0117   2/0
+    mad resid: high noise, strength 1              0.0157   median   0.0117   2/0
+    tailq resid: fixed cutoff                      0.0069   median   0.0074   2/0
+    tailq resid: low R2, strength 1                0.0004   median  -0.0003   1/1
+    tailq resid: high noise, strength 1           -0.0031   median   0.0000   1/1
+    tailq value+resid: fixed cutoff               -0.0066   median  -0.0004   0/1
+    tailq value+resid: low R2, strength 1         -0.0066   median  -0.0004   0/1
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (20 datasets)
+    mad resid: fixed cutoff                        0.0190   median   0.0045   12/5
+    mad resid: low R2, strength 1                  0.0110   median   0.0042   12/5
+    mad resid: high noise, strength 1              0.0179   median   0.0049   13/4
+    tailq resid: fixed cutoff                      0.0127   median   0.0034   12/5
+    tailq resid: low R2, strength 1                0.0121   median   0.0053   14/2
+    tailq resid: high noise, strength 1            0.0090   median   0.0044   13/3
+    tailq value+resid: fixed cutoff                0.0021   median   0.0000   4/6
+    tailq value+resid: low R2, strength 1          0.0073   median   0.0000   5/5
+    tailq value+resid: high noise, strength 1      0.0014   median   0.0000   4/5
+  Laplace (3 datasets)
+    mad resid: fixed cutoff                       -0.0107   median   0.0035   2/1
+    mad resid: low R2, strength 1                  0.0187   median   0.0169   2/0
+    mad resid: high noise, strength 1              0.0192   median   0.0169   2/0
+    tailq resid: fixed cutoff                      0.0156   median   0.0168   3/0
+    tailq resid: low R2, strength 1                0.0232   median   0.0168   3/0
+    tailq resid: high noise, strength 1            0.0224   median   0.0168   3/0
+    tailq value+resid: fixed cutoff                0.0108   median   0.0066   2/0
+    tailq value+resid: low R2, strength 1          0.0157   median   0.0000   1/0
+    tailq value+resid: high noise, strength 1      0.0175   median   0.0054   2/0
+  Student-t (5 datasets)
+    mad resid: fixed cutoff                       -0.0140   median  -0.0193   2/3
+    mad resid: low R2, strength 1                  0.0182   median  -0.0145   2/3
+    mad resid: high noise, strength 1             -0.0030   median  -0.0120   2/3
+    tailq resid: fixed cutoff                      0.0499   median  -0.0132   2/3
+    tailq resid: low R2, strength 1                0.0507   median   0.0013   3/2
+    tailq resid: high noise, strength 1            0.0462   median  -0.0064   2/3
+    tailq value+resid: fixed cutoff                0.0756   median   0.0008   2/2
+    tailq value+resid: low R2, strength 1          0.0670   median   0.0008   2/2
+    tailq value+resid: high noise, strength 1      0.0729   median   0.0008   2/2
+
+By shape of TRAINING residuals only, real (average change vs no removal; better/worse)
+  Cauchy (1 datasets)
+    mad resid: fixed cutoff                        0.0219   median   0.0219   1/0
+    mad resid: low R2, strength 1                  0.0219   median   0.0219   1/0
+    mad resid: high noise, strength 1              0.0291   median   0.0291   1/0
+    tailq resid: fixed cutoff                      0.0075   median   0.0075   1/0
+    tailq resid: low R2, strength 1                0.0075   median   0.0075   1/0
+    tailq resid: high noise, strength 1            0.0075   median   0.0075   1/0
+    tailq value+resid: fixed cutoff                0.0000   median   0.0000   0/0
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (19 datasets)
+    mad resid: fixed cutoff                        0.0074   median   0.0000   6/6
+    mad resid: low R2, strength 1                  0.0002   median   0.0000   3/5
+    mad resid: high noise, strength 1              0.0001   median   0.0000   5/5
+    tailq resid: fixed cutoff                      0.0010   median   0.0000   1/2
+    tailq resid: low R2, strength 1               -0.0003   median   0.0000   0/1
+    tailq resid: high noise, strength 1            0.0011   median   0.0000   1/1
+    tailq value+resid: fixed cutoff               -0.0002   median   0.0000   0/1
+    tailq value+resid: low R2, strength 1         -0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Laplace (8 datasets)
+    mad resid: fixed cutoff                       -0.0095   median  -0.0002   2/3
+    mad resid: low R2, strength 1                  0.0047   median   0.0000   2/2
+    mad resid: high noise, strength 1             -0.0057   median   0.0001   2/2
+    tailq resid: fixed cutoff                     -0.0129   median   0.0000   1/3
+    tailq resid: low R2, strength 1                0.0006   median   0.0000   1/0
+    tailq resid: high noise, strength 1           -0.0021   median   0.0000   0/1
+    tailq value+resid: fixed cutoff               -0.0134   median   0.0000   0/3
+    tailq value+resid: low R2, strength 1          0.0001   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1     -0.0022   median   0.0000   0/1
+  Student-t (5 datasets)
+    mad resid: fixed cutoff                       -0.0021   median  -0.0193   2/3
+    mad resid: low R2, strength 1                  0.0116   median  -0.0133   2/3
+    mad resid: high noise, strength 1              0.0145   median  -0.0133   2/3
+    tailq resid: fixed cutoff                      0.0653   median  -0.0045   2/3
+    tailq resid: low R2, strength 1                0.0654   median   0.0014   3/2
+    tailq resid: high noise, strength 1            0.0654   median   0.0014   3/2
+    tailq value+resid: fixed cutoff                0.0679   median   0.0009   2/2
+    tailq value+resid: low R2, strength 1          0.0618   median   0.0000   1/2
+    tailq value+resid: high noise, strength 1      0.0653   median   0.0008   2/2
+
+=== Auto pick: 39 datasets, 38 kept (planted: 37, 35 kept) ===
+rule                                        real: vs none  better worse removed | planted: vs none  found  good removed
+no removal                                     0.0000        0     0    0.0% |         0.0000       0%       0.0%
+mad resid: fixed cutoff                        0.0036        4    10    2.4% |         0.0133      19%       2.1%
+mad resid: low R2, strength 0.5                0.0052        3    10    1.7% |         0.0192      19%       1.4%
+mad resid: low R2, strength 1                  0.0090        3     8    1.3% |         0.0174      19%       1.1%
+mad resid: low R2, strength 2                  0.0096        3     8    1.0% |         0.0179      17%       0.8%
+mad resid: high noise, strength 0.5            0.0079        4    10    1.6% |         0.0153      19%       1.4%
+mad resid: high noise, strength 1              0.0073        4     7    1.1% |         0.0175      18%       1.0%
+mad resid: high noise, strength 2              0.0091        4     6    0.7% |         0.0167      16%       0.7%
+mad resid: no removal if R2 < 0.5              0.0019        2     3    1.1% |         0.0031       7%       1.0%
+tailq resid: fixed cutoff                      0.0059        3     8    1.2% |         0.0177      18%       0.6%
+tailq resid: low R2, strength 0.5              0.0088        3     6    1.0% |         0.0161      17%       0.4%
+tailq resid: low R2, strength 1                0.0082        3     4    0.5% |         0.0163      15%       0.3%
+tailq resid: low R2, strength 2                0.0090        3     1    0.2% |         0.0120      11%       0.3%
+tailq resid: high noise, strength 0.5          0.0077        2     7    1.0% |         0.0153      17%       0.4%
+tailq resid: high noise, strength 1            0.0077        2     4    0.3% |         0.0154      15%       0.3%
+tailq resid: high noise, strength 2            0.0099        2     1    0.1% |         0.0101      10%       0.2%
+tailq resid: no removal if R2 < 0.5            0.0001        2     1    0.2% |         0.0030       7%       0.2%
+tailq value+resid: fixed cutoff                0.0055        1     6    1.0% |         0.0138      12%       0.4%
+tailq value+resid: low R2, strength 0.5        0.0087        1     4    0.8% |         0.0130      10%       0.2%
+tailq value+resid: low R2, strength 1          0.0081        1     2    0.2% |         0.0126       8%       0.2%
+tailq value+resid: low R2, strength 2          0.0087        1     1    0.1% |         0.0098       4%       0.1%
+tailq value+resid: high noise, strength 0.5    0.0087        1     4    0.8% |         0.0133      11%       0.2%
+tailq value+resid: high noise, strength 1      0.0076        1     3    0.2% |         0.0133       8%       0.1%
+tailq value+resid: high noise, strength 2      0.0087        1     1    0.1% |         0.0098       5%       0.1%
+tailq value+resid: no removal if R2 < 0.5      0.0000        0     0    0.0% |        -0.0006       1%       0.0%
+
+Strength chosen only on other datasets (average gain on datasets not used to choose):
+  real    mad resid            vs fixed -0.0050   vs no removal -0.0001   most often picked: no removal if R2 < 0.5 30%, low R2, strength 1 22%, low R2, strength 2 15%
+  real    tailq resid          vs fixed -0.0011   vs no removal 0.0072   most often picked: high noise, strength 2 55%, low R2, strength 0.5 16%, low R2, strength 2 11%
+  real    tailq value+resid    vs fixed -0.0049   vs no removal 0.0030   most often picked: low R2, strength 0.5 31%, fixed cutoff 21%, no removal if R2 < 0.5 19%
+  planted mad resid            vs fixed 0.0024   vs no removal 0.0167   most often picked: low R2, strength 0.5 60%, high noise, strength 1 20%, low R2, strength 2 11%
+  planted tailq resid          vs fixed -0.0027   vs no removal 0.0159   most often picked: fixed cutoff 61%, low R2, strength 0.5 24%, low R2, strength 1 11%
+  planted tailq value+resid    vs fixed -0.0027   vs no removal 0.0122   most often picked: fixed cutoff 50%, high noise, strength 0.5 22%, high noise, strength 1 18%
+
+By shape of FULL data residuals, real (average change vs no removal; better/worse)
+  Cauchy (3 datasets)
+    mad resid: fixed cutoff                        0.0203   median   0.0005   1/1
+    mad resid: low R2, strength 1                  0.0101   median   0.0005   1/1
+    mad resid: high noise, strength 1              0.0148   median   0.0054   2/0
+    tailq resid: fixed cutoff                      0.0014   median   0.0005   1/0
+    tailq resid: low R2, strength 1                0.0014   median   0.0005   1/0
+    tailq resid: high noise, strength 1            0.0000   median   0.0000   0/0
+    tailq value+resid: fixed cutoff                0.0002   median   0.0000   0/0
+    tailq value+resid: low R2, strength 1          0.0002   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (12 datasets)
+    mad resid: fixed cutoff                       -0.0024   median   0.0000   2/3
+    mad resid: low R2, strength 1                  0.0006   median   0.0000   1/1
+    mad resid: high noise, strength 1              0.0012   median   0.0000   1/1
+    tailq resid: fixed cutoff                     -0.0069   median   0.0000   1/2
+    tailq resid: low R2, strength 1                0.0007   median   0.0000   1/0
+    tailq resid: high noise, strength 1            0.0006   median   0.0000   1/0
+    tailq value+resid: fixed cutoff               -0.0075   median   0.0000   0/2
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Laplace (15 datasets)
+    mad resid: fixed cutoff                       -0.0082   median   0.0000   0/2
+    mad resid: low R2, strength 1                 -0.0017   median   0.0000   0/3
+    mad resid: high noise, strength 1             -0.0073   median   0.0000   0/3
+    tailq resid: fixed cutoff                     -0.0016   median   0.0000   0/2
+    tailq resid: low R2, strength 1               -0.0005   median   0.0000   0/1
+    tailq resid: high noise, strength 1           -0.0016   median   0.0000   0/2
+    tailq value+resid: fixed cutoff               -0.0011   median   0.0000   0/1
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1     -0.0012   median   0.0000   0/1
+  Student-t (8 datasets)
+    mad resid: fixed cutoff                        0.0283   median   0.0000   1/3
+    mad resid: low R2, strength 1                  0.0412   median   0.0000   1/2
+    mad resid: high noise, strength 1              0.0412   median   0.0000   1/2
+    tailq resid: fixed cutoff                      0.0408   median   0.0000   1/3
+    tailq resid: low R2, strength 1                0.0385   median   0.0000   1/2
+    tailq resid: high noise, strength 1            0.0385   median   0.0000   1/2
+    tailq value+resid: fixed cutoff                0.0397   median   0.0000   1/3
+    tailq value+resid: low R2, strength 1          0.0385   median   0.0000   1/2
+    tailq value+resid: high noise, strength 1      0.0385   median   0.0000   1/2
+
+By shape of FULL data residuals, planted (average change vs no removal; better/worse)
+  Cauchy (3 datasets)
+    mad resid: fixed cutoff                        0.0202   median   0.0110   2/0
+    mad resid: low R2, strength 1                  0.0193   median   0.0117   2/0
+    mad resid: high noise, strength 1              0.0157   median   0.0117   2/0
+    tailq resid: fixed cutoff                      0.0069   median   0.0074   2/0
+    tailq resid: low R2, strength 1                0.0004   median  -0.0003   1/1
+    tailq resid: high noise, strength 1           -0.0031   median   0.0000   1/1
+    tailq value+resid: fixed cutoff               -0.0066   median  -0.0004   0/1
+    tailq value+resid: low R2, strength 1         -0.0066   median  -0.0004   0/1
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (12 datasets)
+    mad resid: fixed cutoff                        0.0203   median   0.0020   6/2
+    mad resid: low R2, strength 1                  0.0190   median   0.0043   7/1
+    mad resid: high noise, strength 1              0.0197   median   0.0042   7/1
+    tailq resid: fixed cutoff                      0.0237   median   0.0038   8/1
+    tailq resid: low R2, strength 1                0.0211   median   0.0059   9/0
+    tailq resid: high noise, strength 1            0.0203   median   0.0060   9/0
+    tailq value+resid: fixed cutoff                0.0175   median   0.0000   3/2
+    tailq value+resid: low R2, strength 1          0.0136   median   0.0000   3/2
+    tailq value+resid: high noise, strength 1      0.0139   median   0.0000   3/1
+  Laplace (13 datasets)
+    mad resid: fixed cutoff                       -0.0025   median   0.0000   2/1
+    mad resid: low R2, strength 1                  0.0043   median   0.0000   2/0
+    mad resid: high noise, strength 1              0.0044   median   0.0000   2/0
+    tailq resid: fixed cutoff                      0.0036   median   0.0000   3/0
+    tailq resid: low R2, strength 1                0.0054   median   0.0000   3/0
+    tailq resid: high noise, strength 1            0.0052   median   0.0000   3/0
+    tailq value+resid: fixed cutoff                0.0025   median   0.0000   2/0
+    tailq value+resid: low R2, strength 1          0.0036   median   0.0000   1/0
+    tailq value+resid: high noise, strength 1      0.0040   median   0.0000   2/0
+  Student-t (7 datasets)
+    mad resid: fixed cutoff                        0.0275   median   0.0000   1/2
+    mad resid: low R2, strength 1                  0.0380   median   0.0000   1/2
+    mad resid: high noise, strength 1              0.0385   median   0.0000   1/2
+    tailq resid: fixed cutoff                      0.0382   median   0.0000   1/2
+    tailq resid: low R2, strength 1                0.0353   median   0.0000   1/2
+    tailq resid: high noise, strength 1            0.0337   median   0.0000   1/2
+    tailq value+resid: fixed cutoff                0.0372   median   0.0000   1/2
+    tailq value+resid: low R2, strength 1          0.0359   median   0.0000   1/2
+    tailq value+resid: high noise, strength 1      0.0352   median   0.0000   1/2
+
+By shape of TRAINING residuals only, real (average change vs no removal; better/worse)
+  Cauchy (2 datasets)
+    mad resid: fixed cutoff                        0.0110   median   0.0110   1/0
+    mad resid: low R2, strength 1                  0.0110   median   0.0110   1/0
+    mad resid: high noise, strength 1              0.0146   median   0.0146   1/0
+    tailq resid: fixed cutoff                      0.0037   median   0.0037   1/0
+    tailq resid: low R2, strength 1                0.0037   median   0.0037   1/0
+    tailq resid: high noise, strength 1            0.0037   median   0.0037   1/0
+    tailq value+resid: fixed cutoff                0.0000   median   0.0000   0/0
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Gaussian (18 datasets)
+    mad resid: fixed cutoff                       -0.0010   median   0.0000   1/4
+    mad resid: low R2, strength 1                 -0.0007   median   0.0000   0/3
+    mad resid: high noise, strength 1              0.0000   median   0.0000   1/2
+    tailq resid: fixed cutoff                     -0.0005   median   0.0000   0/2
+    tailq resid: low R2, strength 1               -0.0004   median   0.0000   0/1
+    tailq resid: high noise, strength 1           -0.0004   median   0.0000   0/1
+    tailq value+resid: fixed cutoff               -0.0002   median   0.0000   0/1
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1      0.0000   median   0.0000   0/0
+  Laplace (13 datasets)
+    mad resid: fixed cutoff                       -0.0086   median   0.0000   1/3
+    mad resid: low R2, strength 1                  0.0003   median   0.0000   1/2
+    mad resid: high noise, strength 1             -0.0062   median   0.0000   1/2
+    tailq resid: fixed cutoff                     -0.0080   median   0.0000   1/3
+    tailq resid: low R2, strength 1                0.0003   median   0.0000   1/0
+    tailq resid: high noise, strength 1           -0.0014   median   0.0000   0/1
+    tailq value+resid: fixed cutoff               -0.0082   median   0.0000   0/3
+    tailq value+resid: low R2, strength 1          0.0000   median   0.0000   0/0
+    tailq value+resid: high noise, strength 1     -0.0014   median   0.0000   0/1
+  Student-t (5 datasets)
+    mad resid: fixed cutoff                        0.0486   median   0.0000   1/2
+    mad resid: low R2, strength 1                  0.0659   median   0.0000   1/2
+    mad resid: high noise, strength 1              0.0659   median   0.0000   1/2
+    tailq resid: fixed cutoff                      0.0659   median   0.0000   1/2
+    tailq resid: low R2, strength 1                0.0616   median   0.0000   1/2
+    tailq resid: high noise, strength 1            0.0616   median   0.0000   1/2
+    tailq value+resid: fixed cutoff                0.0642   median   0.0000   1/2
+    tailq value+resid: low R2, strength 1          0.0616   median   0.0000   1/2
+    tailq value+resid: high noise, strength 1      0.0616   median   0.0000   1/2
