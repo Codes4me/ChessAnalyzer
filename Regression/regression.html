@@ -66,7 +66,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
       <option value="normal-quantile">Always normal-quantile (rank-based, immune to skew)</option>
     </select>
   </span>
-  <span id="weightGroup" title="Gives some points more say in the fit than others. Only affects Polynomial/Trend, Proportional, and Multi-variable Exponential — every other model type ignores it.">
+  <span id="weightGroup" title="Gives some points more say in the fit than others. Only affects Polynomial/Trend, Proportional, and Multi-variable Linear, Exponential, Ridge, Lasso and Elastic Net — every other model type ignores it.">
     <label>Weight column (optional):</label>
     <select id="weightCol"><option value="-1">(none — every point weighted equally)</option></select>
     <select id="weightType">
@@ -76,7 +76,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   </span>
 </div>
 <div class="row" id="weightNoteRow" style="display:none">
-  <span style="opacity:0.75">Weighting only applies to Polynomial/Trend, Proportional, and Multi-variable Linear/Exponential — the current model type will ignore the weight column.</span>
+  <span style="opacity:0.75">Weighting only applies to Polynomial/Trend, Proportional, and Multi-variable Linear/Exponential/Ridge/Lasso/Elastic Net — the current model type will ignore the weight column.</span>
 </div>
 
 <div class="row" id="modelRow" style="display:none">
@@ -174,13 +174,13 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
     <label>Fit rows:</label>
     <input type="text" id="fitWindow" placeholder="all (e.g. last 10, 8-13)" style="width:150px">
   </span>
-  <span id="fullDataGroup" style="display:none" title="Unchecked (default): fit on the first 70% of rows and report R² on the held-out last 30%, same as backtest_models.js. Checked: fit on all the data instead, for the best possible equation with no held-out test.">
+  <span id="fullDataGroup" style="display:none" title="Checked (default): pick the model on a 70/30 split, then fit it on all the data (no held-out score is shown). Unchecked: fit on the first 70% of rows and report R² and skill on the held-out last 30%.">
     <label><input type="checkbox" id="useFullDataChk" checked style="width:auto;margin-right:4px;">Use full dataset for the final model</label>
   </span>
-  <span id="timeSeriesOnlyGroup" style="display:none" title="Drops model shapes whose fit depends on the X column's absolute value (logarithmic, power, power with offset) — these need X=0 to mean something specific, which isn't true for a time series with an arbitrary starting point (e.g. row number, or year with no natural year zero). Leaves in everything that only cares about X's order/spacing (quadratic, S-curve, exponential, Theil-Sen, RANSAC, AR(1), ARIMA).">
+  <span id="timeSeriesOnlyGroup" style="display:none" title="Drops model shapes whose fit depends on the X column's absolute value (logarithmic, power, power with offset) — these need X=0 to mean something specific, which isn't true for a time series with an arbitrary starting point (e.g. row number, or year with no natural year zero). Leaves in everything that only cares about X's order/spacing (quadratic, S-curve, Theil-Sen, AR(1), ARIMA).">
     <label><input type="checkbox" id="timeSeriesOnlyChk" style="width:auto;margin-right:4px;">Time series only (exclude models that need an absolute X origin)</label>
   </span>
-  <span id="noTimeSeriesModelsGroup" style="display:none" title="Drops the models that forecast from the previous Y value (AR(1), ARIMA). They use the ROW ORDER of Y, not the X column, so with this checked Auto only chooses among curve shapes in X (quadratic, S-curve, exponential, logarithmic, power, power with offset, Theil-Sen). Applies to Auto and Auto switch. Separate from &quot;Time series only&quot; above, which drops the shapes that need an absolute X origin.">
+  <span id="noTimeSeriesModelsGroup" style="display:none" title="Drops the models that forecast from the previous Y value (AR(1), ARIMA). They use the ROW ORDER of Y, not the X column, so with this checked Auto only chooses among curve shapes in X (quadratic, S-curve, logarithmic, power, power with offset, Theil-Sen). Applies to Auto and Auto switch. Separate from &quot;Time series only&quot; above, which drops the shapes that need an absolute X origin.">
     <label><input type="checkbox" id="noTimeSeriesModelsChk" style="width:auto;margin-right:4px;">Exclude time-series models (AR(1), ARIMA)</label>
   </span>
   <span id="alwaysSineGroup" style="display:none" title="By default the sine models switch to a flat mean (sinusoidal) or a straight line (sinusoidal plus a straight line) when the data show no clear wave, because a held-out backtest found that more accurate. Check this to always show the sine fit.">
@@ -215,7 +215,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
     <label title="Picks a bin count via a regression fit against the real optimal bin count (optimal_bins_regression.js) instead of a fixed number -- trained on how close the resulting histogram shape lands to its own best-fit distribution, using the data's own sample size and kurtosis (outliers excluded by rescaling to the middle 5th-95th percentile, not a symmetric MAD fence, so skewed data doesn't get one-sided truncation). Overrides the Bins field above while checked.">
       <input type="checkbox" id="histAutoBinsChk" style="width:auto;margin-right:4px;">Auto bins
     </label>
-    <label title="Fits whichever of Gaussian, Laplace, or Student-t best matches this column's own values (same BIC-based pick as the boxplot's outlier rule, regression.js's chooseErrorDistribution), then draws its curve over the bars, scaled to the same bin counts.">
+    <label title="Fits whichever of Gaussian, Laplace, Student-t, or Cauchy best matches this column's own values (same BIC-based pick as the boxplot's outlier rule, regression.js's chooseErrorDistribution), then draws its curve over the bars, scaled to the same bin counts.">
       <input type="checkbox" id="histOverlayChk" style="width:auto;margin-right:4px;">Overlay fitted distribution
     </label>
   </span>
@@ -276,11 +276,9 @@ function toRanks(arr) {
   return arr.map(v => rankOf.get(v));
 }
 
-// Weighting only threads through the OLS-family fits (see fitPolynomial /
-// fitProportional / fitMultiLinear in regression.js) — every other model
-// type (S-curves, robust/trimmed lines, RANSAC, etc.) still ignores a
-// weight column even if one is picked.
-const WEIGHTABLE_MODEL_TYPES = new Set(['continuous', 'trend', 'proportional', 'multi-exp', 'multi-linear']);
+// The model types that use a weight column: polynomial/trend, proportional and
+// the multi-variable fits listed here. Every other type ignores one.
+const WEIGHTABLE_MODEL_TYPES = new Set(['continuous', 'trend', 'proportional', 'multi-exp', 'multi-linear', 'multi-ridge', 'multi-lasso', 'multi-elasticnet']);
 
 // Turns a raw weight-column value into an actual fit weight. "Sample size"
 // (a point that's already the average of n underlying observations) is used
@@ -520,7 +518,7 @@ function logisticRegression(xs, ys, iters = 2000, lr = 0.1) {
 // (and anything sizable) get thousands separators, small fractional values
 // keep just enough decimal places to stay distinguishable from each other.
 // How many decimal places it takes to write `value` exactly (up to a cap),
-// e.g. 2 for 3.375's step... no: 3 (3.375 needs 3 places). Used to pick ONE
+// e.g. 3 for 3.375. Used to pick ONE
 // decimal count for a whole axis (from its step), rather than formatting
 // each tick by its own size — which is what let neighboring ticks on the
 // same axis show up with a different number of decimals (e.g. "0.5000"
@@ -822,8 +820,8 @@ function medianOf(values) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-// Linear-interpolation quartiles (same convention as numpy/Excel's default
-// "exclusive" method) — Q1/Q3 land between data points rather than always
+// Linear-interpolation quartiles (numpy's default, the same as
+// Excel's QUARTILE.INC, the "inclusive" method) — Q1/Q3 land between data points rather than always
 // on one, so the box edges aren't tied to wherever the sorted array
 // happens to have an index land.
 function quartileOf(sortedValues, q) {
@@ -835,7 +833,7 @@ function quartileOf(sortedValues, q) {
 // Box (Q1-Q3) and whiskers always come from plain quartiles (robust,
 // distribution-free) -- only the OUTLIER cutoff is swappable. Default:
 // flag by residual-from-mean against whichever error distribution
-// (Gaussian/Laplace/Student-t) regression.js's chooseErrorDistribution
+// (Gaussian/Laplace/Student-t; no cutoffs for Cauchy) regression.js's chooseErrorDistribution
 // finds best-supported for this column's own values (fit robustly, via a
 // preliminary Tukey trim first -- see errorDistributionOutlierBounds's own
 // comment for why that trim matters: a plain fit gets fooled by the very
@@ -849,9 +847,9 @@ function boxplotStats(values, { outlierMethod = 'distribution' } = {}) {
 
   let loFence, hiFence, usedMethod;
   const distBounds = outlierMethod === 'distribution'
-    ? Regression.errorDistributionOutlierBounds(values.map(v => v - (values.reduce((a, b) => a + b, 0) / values.length)))
+    ? Regression.errorDistributionOutlierBounds(values.map(v => v - (values.reduce((a, b) => a + b, 0) / values.length)), { explain: true })
     : null;
-  if (distBounds) {
+  if (distBounds && !distBounds.unsupported) {
     const mean = values.reduce((a, b) => a + b, 0) / values.length;
     loFence = mean + distBounds.lower;
     hiFence = mean + distBounds.upper;
@@ -859,7 +857,9 @@ function boxplotStats(values, { outlierMethod = 'distribution' } = {}) {
   } else {
     loFence = q1 - 1.5 * iqr;
     hiFence = q3 + 1.5 * iqr;
-    usedMethod = 'Tukey 1.5×IQR (too few points for a distribution fit)';
+    usedMethod = distBounds
+      ? `Tukey 1.5×IQR (${distBounds.unsupported} fits best, and its tails are too wide to set a cutoff)`
+      : 'Tukey 1.5×IQR (too few points for a distribution fit)';
   }
 
   const inFence = sorted.filter(v => v >= loFence && v <= hiFence);
@@ -882,6 +882,7 @@ function boxplotStats(values, { outlierMethod = 'distribution' } = {}) {
 function distributionShape(name, params) {
   if (name === 'Gaussian') { const { sigma } = params; return d => Math.exp(-0.5 * (d / sigma) ** 2); }
   if (name === 'Laplace') { const { b } = params; return d => Math.exp(-Math.abs(d) / b); }
+  if (name === 'Cauchy') { const { gamma } = params; return d => 1 / (1 + (d / gamma) ** 2); }
   if (name === 'Student-t') { const { sigma, nu } = params; return d => Math.pow(1 + (d * d) / (nu * sigma * sigma), -(nu + 1) / 2); }
   return null;
 }
@@ -1088,7 +1089,10 @@ function formatFitEquation(fit) {
     case 'theil-sen': case 'ransac': case 'huber':
     case 'lms': case 'lts': case 'tukey-biweight': case 'andrews-sine':
       return Regression.formatLinearEquation(fit);
-    default: return '(equation format unavailable for this model type)';
+    case 'AR(1)': return Regression.formatAR1Equation(fit);
+    default:
+      if (/^ARIMA\(/.test(fit.type)) return Regression.formatARIMAEquation(fit);
+      return '(equation format unavailable for this model type)';
   }
 }
 
@@ -1135,16 +1139,15 @@ function runSliced(gen, { onProgress, onDone, stale, sliceMs = 30 }) {
 
 // Shows the fit/chart the instant it's ready, THEN computes the (slower)
 // bootstrap CI and appends it once it's done — instead of making the user
-// wait for the CI before seeing the regression result at all. The setTimeout
-// gives the browser a chance to actually paint the base result first, since
-// the CI computation is synchronous, blocking JS once it starts.
+// wait for the CI before seeing the regression result at all. The CI runs in
+// short slices (runSliced), so the page stays usable while it computes.
 // ciRunToken guards against a stale CI overwriting a newer run's result if
 // the user clicks "Run" again before a previous CI finishes computing.
 let ciRunToken = 0;
 function renderWithCI(baseText, ciJob, xs, ys) {
   const resultsEl = document.getElementById('results');
-  // Ordinary-least-squares models (linear/polynomial, proportional,
-  // exponential, power, logarithmic) get an exact closed-form CI attached
+  // Some fits (polynomial, proportional, power, logarithmic, and exponential
+  // with a nonlinear-least-squares one) carry a ready-made CI
   // right on the fit object (see olsParameterCI in regression.js) — it's
   // one matrix inversion, not hundreds of refits, so there's no need for
   // the "compute later" dance below; just show it immediately.
@@ -1185,7 +1188,7 @@ function renderWithCI(baseText, ciJob, xs, ys) {
 }
 
 // Auto-selection can land on any candidate type, including the expensive
-// ones (gradient-descent S-curve/offset fits, RANSAC/LMS/LTS's internal
+// ones (the searched S-curve/offset fits, RANSAC/LMS/LTS's internal
 // random search) — and unlike the explicit model-type branches below,
 // there's no single fixed fit function here to hand a lighter internal
 // iteration count to (selection.candidate.fit is whatever that candidate's
@@ -1446,8 +1449,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
         // discipline as every other "auto" fit in this tool, so there's no
         // manual knob to tune here. Ridge gets its own dedicated call
         // (alpha pinned to 0, searching lambda only, scored the same way)
-        // since fitRidge's closed form is exact and faster than coordinate
-        // descent for a pure-L2 penalty; lasso pins alpha to 1; elastic net
+        // (it still goes through the same coordinate descent, fitElasticNet); lasso pins alpha to 1; elastic net
         // lets auto-selection pick alpha too.
         const label = modelType === 'multi-ridge' ? 'Ridge' : modelType === 'multi-lasso' ? 'Lasso' : 'Elastic Net';
         const candidateAlphas = modelType === 'multi-ridge' ? [0] : modelType === 'multi-lasso' ? [1] : [1, 0.75, 0.5, 0.25, 0];
@@ -1504,6 +1506,13 @@ document.getElementById('runBtn').addEventListener('click', () => {
       if (weights) weights = weights.slice(win.start - 1, win.end);
       windowNote = `\n\n  Fit rows: ${win.start}-${win.end} of ${total} (${win.count} rows used; the other rows are shown on the chart but not used for the fit, the R² or Predict at X).`;
     }
+  }
+  // Step-by-step models take each row as the next point in time, so they need the rows in X order
+  // (newest-first or shuffled input gave forecasts from the wrong end). Auto and the skill score sort too.
+  if (['persistence', 'persistence-drift', 'ar1', 'ar2', 'arma11', 'arima', 'sarimax'].includes(modelType)) {
+    const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b);
+    xs = order.map(i => xs[i]); ys = order.map(i => ys[i]);
+    if (weights) weights = order.map(i => weights[i]);
   }
   const weightNote = useWeights ? `  (weighted by "${group.headers[weightColIdx]}" as ${weightType === 'error' ? 'measurement error' : 'sample size'})\n` : '';
 
@@ -1732,10 +1741,10 @@ document.getElementById('runBtn').addEventListener('click', () => {
         maxTolerance: useToleranceCap ? undefined : Infinity,
       };
       // Robust refit gate — covers the log-linear family (exponential,
-      // power) via maybeRobustRefitLogLinear, quadratic (fitPolynomial's
+      // power, logarithmic) via maybeRobustRefitLogLinear, quadratic (fitPolynomial's
       // output, identified by having a `degree` instead of a `type` —
       // fitPolynomial doesn't set `type`) via the same maybeRobustRefit the
-      // manual "Curve fit" path already uses (~line 1954) on identical data,
+      // manual "Curve fit" path uses on identical data,
       // and S-curve/logistic via maybeRobustRefitLogistic (MAD pre-trim —
       // see its own comment in regression.js for why that beat the other
       // three candidates tested: Huber, Tukey biweight, LTS-style). Before
@@ -1744,7 +1753,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       // with no warning through Auto-selection, while picking the same
       // model manually would trigger it.
       function maybeApplyLogLinearGate(fit, fitXs, fitYs) {
-        if (fit.type === 'exponential' || fit.type === 'power') {
+        if (fit.type === 'exponential' || fit.type === 'power' || fit.type === 'logarithmic') {
           const robust = Regression.maybeRobustRefitLogLinear(fit, fitXs, fitYs, fit.type);
           return robust.switched ? { fit: robust.fit, note: `\n  Robust refit: ${robust.reason}` } : { fit, note: '' };
         }
@@ -1857,8 +1866,8 @@ document.getElementById('runBtn').addEventListener('click', () => {
             extraLine +
             robustNote +
             fallbackNote;
-      // Some candidates (linear/polynomial, proportional, exponential,
-      // power) carry an exact CI already — use it directly instead of
+      // Some candidates (quadratic, power, logarithmic) carry a CI
+      // already — use it directly instead of
       // bootstrapping one that would just be a noisier version of the
       // same answer. Everything else still falls back to bootstrap.
       ciJob = { fitFn: (rxs, rys) => selection.candidate.fit(rxs, rys), predict: finalFit.predict, exactCi: finalFit.ci, opts: ciOptionsFor(finalFit) };
@@ -1969,24 +1978,38 @@ document.getElementById('runBtn').addEventListener('click', () => {
     }
   } else if (modelType === 'power') {
     try {
-      const fit = Regression.fitPower(xs, ys);
+      let fit = Regression.fitPower(xs, ys);
+      // Same outlier cleanup Auto uses; the range refits with it too, so it matches the curve shown.
+      const robust = Regression.maybeRobustRefitLogLinear(fit, xs, ys, 'power');
+      if (robust.switched) fit = robust.fit;
       out = titlePrefix +
             `Power\n` +
             `  y = ${Regression.formatPowerEquation(fit)}\n` +
-            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
-      ciJob = { fitFn: Regression.fitPower, predict: fit.predict, exactCi: fit.ci };
+            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
+            (robust.switched ? `\n  Robust refit: ${robust.reason}` : '');
+      const refitFn = robust.switched
+        ? (a, b) => Regression.maybeRobustRefitLogLinear(Regression.fitPower(a, b), a, b, 'power').fit
+        : Regression.fitPower;
+      ciJob = { fitFn: refitFn, predict: fit.predict, exactCi: fit.ci };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
     }
   } else if (modelType === 'logarithmic') {
     try {
-      const fit = Regression.fitLogarithmic(xs, ys);
+      let fit = Regression.fitLogarithmic(xs, ys);
+      // Same outlier cleanup Auto uses; the range refits with it too, so it matches the curve shown.
+      const robust = Regression.maybeRobustRefitLogLinear(fit, xs, ys, 'logarithmic');
+      if (robust.switched) fit = robust.fit;
       out = titlePrefix +
             `Logarithmic\n` +
             `  y = ${Regression.formatLogarithmicEquation(fit)}\n` +
-            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
-      ciJob = { fitFn: Regression.fitLogarithmic, predict: fit.predict, exactCi: fit.ci };
+            `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}` +
+            (robust.switched ? `\n  Robust refit: ${robust.reason}` : '');
+      const refitFn = robust.switched
+        ? (a, b) => Regression.maybeRobustRefitLogLinear(Regression.fitLogarithmic(a, b), a, b, 'logarithmic').fit
+        : Regression.fitLogarithmic;
+      ciJob = { fitFn: refitFn, predict: fit.predict, exactCi: fit.ci };
       plotScatter(fit.predict);
     } catch (e) {
       out = titlePrefix + 'Error: ' + e.message;
@@ -2133,7 +2156,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `LOESS (local linear regression, tricube weights) -- a smoothed curve, not a formula\n` +
             `  Each prediction fits a straight line to the nearest ${(100 * fit.span).toFixed(0)}% of the points (span chosen by leave-one-out cross-validation)\n` +
-            (cv ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
+            (cv ? `  Cross-validated R² (rows held out in turns, up to 5 groups -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
                 : `  Cross-validated R²: not available (needs at least 6 rows)`);
       plotScatter(fit.predict);
       lastIntervalFitFn = (a, b) => window.Regression.fitLoess(a, b);
@@ -2148,7 +2171,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `Natural cubic spline -- a smooth curve, linear beyond the first/last knot\n` +
             `  ${Regression.formatSplineEquation(fit)}\n` +
             `  R² (fit quality on the data it was fit to, 0-1): ${fit.r2.toFixed(4)}\n` +
-            (cv ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
+            (cv ? `  Cross-validated R² (rows held out in turns, up to 5 groups -- how well it fills gaps): ${cv.r2.toFixed(4)}   RMSE ${cv.rmse.toFixed(4)}`
                 : `  Cross-validated R²: not available (too few rows for the spline to be refit on held-out folds)`);
       plotScatter(fit.predict);
     } catch (e) {
@@ -2161,7 +2184,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `Connect the dots (clamped 10%) -- interpolation between rows, not a formula\n` +
             `  ${Regression.formatConnectDotsEquation(fit)}\n` +
             (fit.cvR2 !== null
-              ? `  Cross-validated R² (every 5th row held out in turn -- how well it fills gaps): ${fit.cvR2.toFixed(4)}   RMSE ${fit.cvRmse.toFixed(4)}\n`
+              ? `  Cross-validated R² (rows held out in turns, up to 5 groups -- how well it fills gaps): ${fit.cvR2.toFixed(4)}   RMSE ${fit.cvRmse.toFixed(4)}\n`
               : `  Cross-validated R²: not available (needs at least 6 rows)\n`) +
             `  (In-sample R² would be 1 by construction, so it isn't shown.)`;
       plotScatter(fit.predict);
@@ -2176,7 +2199,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
       const fmt = v => (v === null || v === undefined ? 'n/a (couldn\'t be fit)' : v.toFixed(4));
       out = titlePrefix +
             `Auto interpolation -- picked: ${fit.chosen}\n` +
-            `  Cross-validated R² (every 5th row held out in turn -- how well each fills gaps):\n` +
+            `  Cross-validated R² (rows held out in turns, up to 5 groups -- how well each fills gaps):\n` +
             Object.entries(fit.cvScores).map(([name, v]) => `    ${(name + ':').padEnd(34)}${fmt(v)}`).join('\n') + '\n' +
             `  Rule: highest cross-validated R² wins; ties go to AR(1), then connect-the-dots, then LOESS, then spline. Fewer than 6 rows: connect-the-dots.`;
       plotScatter(fit.predict);
@@ -2223,7 +2246,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     try {
       const fit = Regression.fitAR1(xs, ys);
       out = titlePrefix +
-            `AR(1) -- one step per row, in the order the data was given\n` +
+            `AR(1) -- one step per row, in X order\n` +
             `  ${Regression.formatAR1Equation(fit)}\n` +
             `  phi (how much of the previous value carries forward) = ${fit.phi.toFixed(4)}\n` +
             `  R² (one-step-ahead fit quality, 0-1): ${fit.r2.toFixed(4)}`;
@@ -2235,7 +2258,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     try {
       const fit = Regression.fitAR2(xs, ys);
       out = titlePrefix +
-            `AR(2) -- one step per row, in the order the data was given\n` +
+            `AR(2) -- one step per row, in X order\n` +
             `  ${Regression.formatAR2Equation(fit)}\n` +
             `  R² (one-step-ahead fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       plotScatter(fit.predict);
@@ -2246,7 +2269,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     try {
       const fit = Regression.fitARMA11(xs, ys);
       out = titlePrefix +
-            `ARMA(1,1) -- one step per row, in the order the data was given\n` +
+            `ARMA(1,1) -- one step per row, in X order\n` +
             `  ${Regression.formatARMA11Equation(fit)}\n` +
             `  R² (one-step-ahead fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       plotScatter(fit.predict);
@@ -2257,7 +2280,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     try {
       const fit = Regression.fitARIMAAuto(xs, ys);
       out = titlePrefix +
-            `${fit.type} (auto-picked p,d,q) -- one step per row, in the order the data was given\n` +
+            `${fit.type} (auto-picked p,d,q) -- one step per row, in X order\n` +
             `  ${Regression.formatARIMAEquation(fit)}\n` +
             `  R² (one-step-ahead fit quality, on the differenced series): ${fit.r2.toFixed(4)}`;
       plotScatter(fit.predict);
@@ -2268,7 +2291,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
     try {
       const fit = Regression.fitSARIMAAuto(xs, ys);
       out = titlePrefix +
-            `${fit.type} (auto-picked order + seasonal period) -- one step per row, in the order the data was given\n` +
+            `${fit.type} (auto-picked order + seasonal period) -- one step per row, in X order\n` +
             `  ${Regression.formatSARIMAEquation(fit)}\n` +
             `  R² (one-step-ahead fit quality, on the differenced series): ${fit.r2.toFixed(4)}\n` +
             (fit.s > 1 ? `  Detected seasonal period: every ${fit.s} rows` : `  No seasonal cycle detected (period 1 -- behaves like plain ARIMA)`);
@@ -2318,7 +2341,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
                   : `Curve fit (degree ${fit.degree})`;
 
       // Robust refit gate (regression.js: maybeRobustRefit) — only engages
-      // past a ΔBIC bar (2 log-space; max(14, n/4) raw-value) (was 45; see ROBUST_REFIT_FLAT_DELTA_BIC in regression.js),
+      // past a ΔBIC bar (2 log-space; max(14, n/4) raw-value, but 2 for straight lines under 60 rows) (was 45; see ROBUST_REFIT_FLAT_DELTA_BIC in regression.js),
       // and only when there's no user-supplied weight column: combining a
       // user's own measurement-weight scheme with this gate's own IRLS
       // reweighting was never tested, so skip the gate rather than guess.
@@ -2368,8 +2391,8 @@ document.getElementById('runBtn').addEventListener('click', () => {
       case 'exp-offset': return R.fitExponentialOffset(a, b);
       case 'trimmed-exp': return R.fitTrimmedExponential(a, b);
       case 'exponential': return R.fitExponential(a, b);
-      case 'power': return R.fitPower(a, b);
-      case 'logarithmic': return R.fitLogarithmic(a, b);
+      case 'power': return R.maybeRobustRefitLogLinear(R.fitPower(a, b), a, b, 'power').fit;
+      case 'logarithmic': return R.maybeRobustRefitLogLinear(R.fitLogarithmic(a, b), a, b, 'logarithmic').fit;
       case 'sinusoidal':
       case 'sinusoidal-trend': {
         const trend = modelType === 'sinusoidal-trend';

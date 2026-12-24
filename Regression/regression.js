@@ -594,8 +594,6 @@ function formatEquation(coeffs) {
     .replace(/\+ -/g, '- ');
 }
 
-// Tries degrees 1..maxDegree and returns the fit with the best R²,
-// unless a specific degree is requested.
 // Usual bend of a quadratic across datasets/data.txt, unitless: c2 * (x range)^2 / sd(y). Pulls a
 // hand-picked quadratic toward it (mostly matters with few rows or noisy data). Not used by Auto: it did
 // not help there (quad_prior_test.js).
@@ -619,6 +617,8 @@ function withBendPrior(fit, xs, ys) {
   return { ...fit, coeffs, predict, ci: null, r2: computeR2(xs, ys, predict), bendPrior: true };
 }
 
+// Tries degrees 1..maxDegree and returns the fit with the best R²,
+// unless a specific degree is requested.
 function runRegression(xs, ys, { degree = null, maxDegree = 3, weights = null } = {}) {
   if (xs.length !== ys.length) throw new Error('X and Y must have the same number of values.');
   if (xs.length < 2) throw new Error('Need at least 2 data points.');
@@ -1319,10 +1319,9 @@ function formatKernelEquation(fit) {
   return `Nadaraya-Watson kernel regression, bandwidth=${fit.bandwidth.toFixed(3)} (chosen by leave-one-out cross-validation; flat beyond the data range)`;
 }
 
-// R² in the original Y units, given any predict(x) function — used by the
-// three curve-shape fits below, since each one fits a straight line to
-// *transformed* data (so a plain fitPolynomial's own r2 would be measuring
-// fit quality in the wrong (transformed) units, not the data's real units).
+// R² in the original Y units, given any predict(x) function — used by many
+// fits below, including those that work on *transformed* data (where
+// fitPolynomial's own r2 would be measuring fit quality in the wrong (transformed) units, not the data's real units).
 function computeR2(xs, ys, predict) {
   const yMean = ys.reduce((a, v) => a + v, 0) / ys.length;
   let ssRes = 0, ssTot = 0;
@@ -1378,7 +1377,7 @@ function computeR2FullVariance(allYs, testXs, testYs, predict) {
 // instead of calling predict(x) with no other context, each step also
 // passes the REAL previous row's y (startY for the first test row, then the
 // real testYs[i-1] for every row after) as a second argument. Every
-// candidate's predict() either uses this (currently just AR(1), to do a
+// candidate's predict() either uses this (the time-series models, to do a
 // genuine one-step-ahead forecast instead of a blind multi-step recursion)
 // or ignores it (every other candidate type, unaffected). No leakage: the
 // value passed for predicting row i is always from row i-1 or earlier,
@@ -2066,9 +2065,9 @@ function fitLogarithmic(xs, ys, weights = null) {
   // or below 0 (e.g. "ply 0" in a game-tree dataset, or a year expressed
   // as an offset from some baseline) shouldn't be flatly rejected just
   // because of where its own index happens to start. Auto-shift X so
-  // every value is positive instead: shift is fixed from this call's own
-  // data (not recomputed per bootstrap resample, which would make the
-  // transform itself wobble between resamples), chosen so the smallest
+  // every value is positive instead: shift comes from this call's own
+  // data (so each bootstrap resample picks its own, which widens the CI
+  // on shifted data), chosen so the smallest
   // shifted X lands at exactly 1 (ln(1)=0, a clean, arbitrary-epsilon-free
   // anchor) rather than picking some tiny fudge factor.
   const minX = Math.min(...xs);
@@ -2378,11 +2377,11 @@ function formatSinusoidalEquation({ a, b, c, d, e }) {
   return `${fmtCoef(a)} * sin(${fmtCoef(b)}*x ${cSign} ${fmtCoef(Math.abs(c))}) ${dSign} ${fmtCoef(Math.abs(d))}${line}`;
 }
 
-// The three fits below are all still straight lines (y = slope*x + intercept)
+// Several of the fits below are still straight lines (y = slope*x + intercept)
 // — what's different is how they handle outliers. Ordinary least squares
 // (the plain "linear" fit) lets a single wild point drag the whole line
 // toward it, since squaring the error makes big residuals count enormously.
-// These three each limit that in a different way.
+// Each of them limits that in a different way.
 
 function median(arr) {
   const s = [...arr].sort((a, b) => a - b);
@@ -2406,8 +2405,7 @@ function robustSigma(values) {
 // another ends up with roughly half as many copies. This is what lets
 // genericWeightedRefit below do a Tukey-biweight IRLS refit against ANY
 // fitFn(xs, ys), including every resistant/robust method in this file
-// (RANSAC, Theil-Sen, Huber, ...), none of which take a weights argument —
-// only fitPolynomial does. Deterministic (no new randomness introduced),
+// (RANSAC, Theil-Sen, Huber, ...), which take no weights argument. Deterministic (no new randomness introduced),
 // so results stay reproducible under the same seed.
 function weightedReplicate(xs, ys, weights) {
   const n = xs.length;
@@ -2427,8 +2425,8 @@ function weightedReplicate(xs, ys, weights) {
 
 // Refits ANY fitFn(xs, ys) against Tukey-biweight weights derived from its
 // OWN residuals, iterating a few times (via weightedReplicate, since fitFn
-// can't take a weights argument directly) — the same redescending M-
-// estimator idea as fitTukeyBiweight/fitByIRLS above, just made to work
+// may not take a weights argument) — the same redescending M-
+// estimator idea as fitTukeyBiweight/fitByIRLS below, just made to work
 // with an arbitrary model instead of only a line. Exists specifically to
 // counter skewed-outlier contamination inside movingBlockBootstrapParameterCI
 // below: an earlier attempt there did one residual-threshold trim-and-
@@ -2836,8 +2834,8 @@ function fitLeastMedianSquares(xs, ys, { iterations = 500, seed = RNG_SEED } = {
 
 // Least Trimmed Squares: same random 2-point sampling as LMedS, but scores
 // each candidate by the SUM of its smallest `trimFraction` share of squared
-// residuals (75% by default) rather than the median of all of them. The
-// worst-fitting quarter of points never get a say at all, no matter how bad
+// residuals (90% by default) rather than the median of all of them. The
+// worst-fitting points never get a say at all, no matter how bad
 // their residual is — which is what makes this resistant to outliers, and
 // also what makes it more statistically efficient than LMedS on clean data
 // (it isn't throwing away information from every point, just the ones that
@@ -2930,8 +2928,8 @@ function fitTrimmedExponential(xs, ys, { iterations = 500, trimFraction = 0.90, 
 }
 
 // Same idea as fitTrimmedExponential, applied to the S-curve: no closed-form
-// 2-point fit exists for a logistic (3 free parameters, fit by gradient
-// descent), so each trial instead runs a fast, low-iteration fitLogisticCurve
+// 2-point fit exists for a logistic (3 free parameters, found by numerical
+// search), so each trial instead runs a fast, low-iteration fitLogisticCurve
 // on a random subset of the data, scores ALL points by trimmed squared
 // residual against that trial fit, and keeps whichever trial's inlier set
 // scored best. The winning trial's inlier points are then refit with a full,
@@ -3167,26 +3165,9 @@ function formatPersistenceDriftEquation(fit) {
 // (asking for a point at or before the last training row) just return that
 // last Y unchanged — this model has no way to distinguish separate points
 // within a single step.
-// `shrinkage` (k) pulls phi toward 0 (a Bayesian ridge-style prior — a
-// weaker "assume no autocorrelation until proven otherwise" belief that
-// fades as more pairs accumulate): phi_used = phi_ols * pairs/(pairs+k).
-// Motivated by exactly the failure this model has on tiny FIT windows: with
-// only a handful of pairs, phi_ols can land close to or past 1 just from
-// sampling noise, and the recursive predict() then diverges explosively
-// over even a short CHECK/TEST horizon (confirmed: "Average high and low
-// temperature by day"'s FIT-half phi came out at 0.9965 — barely stable —
-// and predict() blew past the real data by TEST's end). Shrinking phi
-// toward 0 with few pairs makes the recursion converge toward the mean
-// faster instead, trading some fit quality for a lot more stability
-// exactly when the estimate is least trustworthy; with many pairs the
-// shrinkage fades out and phi_used approaches the plain OLS estimate.
-// Default of 1.5 found by sweeping k against this file's corpus (as a
-// CANDIDATES pool member, scored on held-out test R²): a narrow peak —
-// 1.2-1.4 still let an occasional badly-regularized AR(1) through to
-// disaster (aggregate average swings as low as -5), while 1.5-1.6 give the
-// best median found in this whole investigation (0.9259, vs 0.8827 without
-// AR(1) at all) with a healthy, stable average (~0.455); higher values
-// (1.8-4) are safe but give up some of that gain.
+// fitAR1 pulls its phi estimate toward AR1_PRIOR (below) instead of using the plain OLS value: with only a
+// handful of pairs, OLS phi can land close to or past 1 from sampling noise alone, and the recursive forecast
+// then runs away. The pull fades as rows accumulate. (An earlier version pulled toward 0 instead.)
 // The time-series models forecast past their data by repeating a one-step
 // forecast once per row between the last training row and the asked-for X.
 // That loop used to run for ((x - lastX) / avgStep) steps with no limit, so a
@@ -3196,6 +3177,11 @@ function formatPersistenceDriftEquation(fit) {
 // recursion stops here and that line is continued instead. Identical output
 // for every X within MAX_RECURSION_STEPS rows of the data.
 const MAX_RECURSION_STEPS = 20000;
+// Caps a runaway forecast at 3 data ranges from the last value (the same bound fitAR1 uses).
+function forecastClamp(ys) {
+  const last = ys[ys.length - 1], bound = 3 * ((Math.max(...ys) - Math.min(...ys)) || 1);
+  return v => v - last > bound ? last + bound : v - last < -bound ? last - bound : v;
+}
 
 // The time-series models (AR(1), ARIMA) step along ROWS, so several rows at the same x used to count as
 // several time steps with no time between them, and the chart line picked an arbitrary row's one-step value
@@ -3251,7 +3237,7 @@ function fitAR1(xs, ys) {
   const lastY = ys[n - 1], lastX = xs[n - 1];
   const avgStep = (xs[n - 1] - xs[0]) / (n - 1) || 1;
   // Same chart-only stability bound as fitARIMA's forecastW (see its
-  // comment) -- phi is shrunk toward 0 but never hard-capped below 1, so a
+  // comment) -- phi is pulled toward AR1_PRIOR.mean but never hard-capped below 1, so a
   // long recursive extrapolation can still drift arbitrarily far from the
   // real data on a chart that samples far past the last training row.
   // Doesn't touch oneStepPredict/r2 below, so it can't affect selection or
@@ -3589,7 +3575,7 @@ function fitInterpolationAuto(xs, ys) {
 // random error in the estimated sd (~30% relative, ~3% bias). spreadInflation (now default)
 // widens the multiplier for that: 93.4% -> 95.3% on synthetic data, and with Auto / LOESS as the
 // model 95.4% / 95.9%; on the real corpus 96.1% -> 96.8% (slightly conservative). at() returns
-// both the plain (lower/upper) and widened (lowerWide/upperWide) bounds.
+// lower/upper and lowerWide/upperWide; with spreadInflation on (the default) both pairs are already widened.
 // opts: level (0.95), maxBlock (4), useGap (false), local (true), noiseShape (true), spreadInflation (true), blocks (override
 // list of block sizes), empirical (false). The flags exist so the pieces can be
 // tested separately (interval_coverage_test.js).
@@ -3719,8 +3705,8 @@ function interpolationIntervalBuilder(xs, ys, fitFn, { level = 0.95, maxBlock = 
 // being predicted).  d = 0:  y_t = c + phi*y_(t-1) + sum_j beta_j*e_(t,j) + noise.
 // d = 1 (ARIMAX(1,1,0)): the same model on first differences,
 //   dy_t = c + phi*dy_(t-1) + sum_j beta_j*de_(t,j),  predicting y_t = y_(t-1) + dy_t.
-// Same shrinkage on phi as fitAR1 (phi_ols * pairs / (pairs + shrinkage)); c and the betas
-// are then refit by OLS on y_t - phi*y_(t-1), so the shrunk phi doesn't leave them biased.
+// phi is shrunk toward 0 (phi_ols * pairs / (pairs + shrinkage); fitAR1 now uses a different
+// rule, AR1_PRIOR); c and the betas are then refit by OLS on y_t - phi*y_(t-1), so the shrunk phi doesn't leave them biased.
 // exog = array of n rows, each an array of k numbers (rows in the same order as ys).
 // predict(exogRow, prevY, prevPrevY, prevExogRow) is a ONE-STEP forecast from real
 // previous values (prevPrevY / prevExogRow only used when d = 1) -- there is no multi-step
@@ -3764,13 +3750,11 @@ function formatARXEquation(fit) {
 // echo, which AR(1) can't represent no matter what phi it picks). Fit by
 // OLS of y[2:] on (y[1:-1], y[:-2]) via fitMultiLinear, same idea as AR(1)'s
 // regression of y_now on y_lag but with a second predictor.
-// Same shrinkage trick as AR(1) and for the same reason: with only a
+// Shrunk for the same reason AR(1) is pulled toward a prior: with only a
 // handful of pairs (this pool's FIT windows are tiny), the OLS (phi1, phi2)
 // pair can land in or near the unstable region and predict()'s recursion
-// then diverges. Both coefficients are shrunk toward 0 together by the same
-// pairs/(pairs+shrinkage) factor AR(1) uses — shrinking the whole
-// coefficient vector toward the "no autocorrelation" origin rather than
-// trying to shrink toward stationarity boundaries directly.
+// then diverges. Both coefficients are multiplied by pairs/(pairs+shrinkage),
+// i.e. shrunk toward 0 together (AR(1) now uses a different rule, AR1_PRIOR).
 function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
   const n = xs.length;
   if (n < 5) throw new Error('Need at least 5 data points for an AR(2) fit.');
@@ -3788,6 +3772,7 @@ function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
 
   const lastY = ys[n - 1], prevY = ys[n - 2], lastX = xs[n - 1];
   const avgStep = (xs[n - 1] - xs[0]) / (n - 1) || 1;
+  const clampForecast = forecastClamp(ys);
 
   // Same bug/fix as fitAR1's own oneStepFittedForChart comment: without
   // this, predict(x) (the only form the chart ever calls) is flat for
@@ -3804,10 +3789,11 @@ function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
       const all = ys.concat(known);
       return c + phi1 * all[all.length - 1] + phi2 * all[all.length - 2];
     }
-    if (x <= lastX) {
-      if (x <= xs[0]) return oneStepFittedForChart[0];
+    const forward = avgStep >= 0; // X may count down (see fitAR1)
+    if (forward ? x <= lastX : x >= lastX) {
+      if (forward ? x <= xs[0] : x >= xs[0]) return oneStepFittedForChart[0];
       for (let i = 1; i < n; i++) {
-        if (x <= xs[i]) {
+        if (forward ? x <= xs[i] : x >= xs[i]) {
           const span = xs[i] - xs[i - 1];
           const frac = span !== 0 ? (x - xs[i - 1]) / span : 0;
           return oneStepFittedForChart[i - 1] + frac * (oneStepFittedForChart[i] - oneStepFittedForChart[i - 1]);
@@ -3825,13 +3811,13 @@ function fitAR2(xs, ys, { shrinkage = 1.5 } = {}) {
     let y2 = prevY, y1 = lastY;
     let yAtLo = lastY; // step 0 is just the real last training value, before any recursion
     for (let s = 0; s < run + 1; s++) {
-      const next = c + phi1 * y1 + phi2 * y2;
+      const next = clampForecast(c + phi1 * y1 + phi2 * y2);
       y2 = y1; y1 = next;
       if (s === run - 1) yAtLo = next; // captures the forecast AT step run, if run >= 1
     }
     const yAtHi = y1;
     const frac = rawSteps - stepsLo;
-    return yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo);
+    return clampForecast(yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo));
   };
 
   const oneStepPredict = yLag1.map((v, i) => c + phi1 * v + phi2 * yLag2[i]);
@@ -3863,9 +3849,8 @@ function formatAR2Equation(fit) {
 //   2) Regress y_t on (y_(t-1), e_(t-1)) — using the step-1 residuals as a
 //      stand-in for the true unobserved e_(t-1) — via fitMultiLinear to get
 //      phi and theta directly.
-// Same shrink-toward-0 prior as AR(1)/AR(2) and for the same reason (tiny
-// FIT windows make raw OLS phi/theta unstable), applied to both phi and
-// theta together.
+// phi and theta are both shrunk toward 0 by pairs/(pairs+shrinkage), for the
+// same reason as AR(2) (tiny FIT windows make raw OLS phi/theta unstable).
 function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
   const n = xs.length;
   if (n < 6) throw new Error('Need at least 6 data points for an ARMA(1,1) fit.');
@@ -3905,6 +3890,7 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
   const lastY = ys[n - 1], lastX = xs[n - 1];
   const lastE = eProxy[eProxy.length - 1];
   const avgStep = (xs[n - 1] - xs[0]) / (n - 1) || 1;
+  const clampForecast = forecastClamp(ys);
 
   // Same bug/fix as fitAR1's own oneStepFittedForChart comment: without
   // this, predict(x) (the only form the chart ever calls) is flat for
@@ -3928,10 +3914,11 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
       for (const v of known) { e = v - (c + phi * last + theta * e); last = v; }
       return c + phi * last + theta * e;
     }
-    if (x <= lastX) {
-      if (x <= xs[0]) return oneStepFittedForChart[0];
+    const forward = avgStep >= 0; // X may count down (see fitAR1)
+    if (forward ? x <= lastX : x >= lastX) {
+      if (forward ? x <= xs[0] : x >= xs[0]) return oneStepFittedForChart[0];
       for (let i = 1; i < n; i++) {
-        if (x <= xs[i]) {
+        if (forward ? x <= xs[i] : x >= xs[i]) {
           const span = xs[i] - xs[i - 1];
           const frac = span !== 0 ? (x - xs[i - 1]) / span : 0;
           return oneStepFittedForChart[i - 1] + frac * (oneStepFittedForChart[i] - oneStepFittedForChart[i - 1]);
@@ -3949,13 +3936,13 @@ function fitARMA11(xs, ys, { shrinkage = 1.5 } = {}) {
     let y = lastY, e = lastE;
     let yAtLo = lastY;
     for (let s = 0; s < run + 1; s++) {
-      y = c + phi * y + theta * e;
+      y = clampForecast(c + phi * y + theta * e);
       e = 0;
       if (s === run - 1) yAtLo = y;
     }
     const yAtHi = y;
     const frac = rawSteps - stepsLo;
-    return yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo);
+    return clampForecast(yAtLo + (stepsLo - run + frac) * (yAtHi - yAtLo));
   };
 
   const oneStepPredict = X.map(row => c + phi * row[0] + theta * row[1]);
@@ -3983,7 +3970,7 @@ function formatARMA11Equation(fit) {
 // Differences the series d times, fits AR(p)+MA(q) on the DIFFERENCED
 // series via the same Hannan-Rissanen two-step OLS method ARMA(1,1) uses
 // (generalized to arbitrary small p/q), then integrates forecasts back up
-// (cumulative-sum) to the original Y scale. Same shrink-toward-0 prior on
+// (cumulative-sum) to the original Y scale. Same shrink-toward-0 rule as AR(2)/ARMA on
 // the AR/MA coefficients as the other AR-family models here, for the same
 // reason (tiny FIT windows destabilize raw OLS).
 //
@@ -4400,6 +4387,7 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
   const lastX = xs[n - 1];
   const avgStep = (xs[n - 1] - xs[0]) / (n - 1) || 1;
   const exogAt = row => exogFit ? exogFit.predict(row) : 0;
+  const clampForecast = forecastClamp(ys);
 
   // Chart-only one-step-fitted curve in original Y units, for every row --
   // same reasoning as fitARIMA's own oneStepFittedForChart (see its
@@ -4446,10 +4434,11 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
       for (let k = L - 1; k >= 0; k--) v = levels[k][levels[k].length - stageLags[k]] + v;
       return v + exogAt(futureExogRow || lastExogRow);
     }
-    if (x <= lastX) {
-      if (x <= xs[0]) return oneStepFittedForChart[0];
+    const forward = avgStep >= 0; // X may count down (see fitAR1)
+    if (forward ? x <= lastX : x >= lastX) {
+      if (forward ? x <= xs[0] : x >= xs[0]) return oneStepFittedForChart[0];
       for (let i = 1; i < n; i++) {
-        if (x <= xs[i]) {
+        if (forward ? x <= xs[i] : x >= xs[i]) {
           const span = xs[i] - xs[i - 1];
           const frac = span !== 0 ? (x - xs[i - 1]) / span : 0;
           return oneStepFittedForChart[i - 1] + frac * (oneStepFittedForChart[i] - oneStepFittedForChart[i - 1]);
@@ -4478,11 +4467,11 @@ function fitSARIMA(xs, ys, { p = 1, d = 1, q = 0, P = 0, D = 0, Q = 0, s = 1, ex
         return c0 + k * d1 + (k * (k + 1) / 2) * d2 + exogNow;
       };
       const yLoFar = at(stepsLo), yHiFar = at(stepsLo + 1);
-      return yLoFar + frac * (yHiFar - yLoFar);
+      return clampForecast(yLoFar + frac * (yHiFar - yLoFar));
     }
     const yLo = run === 0 ? ys[n - 1] : baseForecasts[run - 1] + exogNow;
     const yHi = baseForecasts[run] + exogNow;
-    return yLo + frac * (yHi - yLo);
+    return clampForecast(yLo + frac * (yHi - yLo));
   };
 
   return { type: `SARIMA(${p},${d},${q})(${P},${D},${Q})[${s}]`, p, d, q, P, D, Q, s, phis, thetas, c, beta: exogFit ? exogFit.coeffs : null, r2, predict };
@@ -4724,8 +4713,8 @@ function percentileCI(vals) {
 // considered) — but that one call still means refitting the SAME model
 // `iterations` times, so it's worth keeping modest. 150 is plenty for a
 // stable 2.5th/97.5th percentile; callers fitting an expensive iterative
-// model (gradient descent, RANSAC, Theil-Sen) should also pass a lighter
-// fitFn (e.g. fewer gradient steps) — see the /regression page's ciBlock()
+// model (S-curve, RANSAC, Theil-Sen) should also pass a lighter
+// fitFn or fewer resamples — see the /regression page's ciBlockSteps()
 // call sites for examples. The final displayed fit is never affected by
 // this — only the resamples used to build the CI are cheaper.
 // A direct coverage sweep (bootstrap_ci_null_calibration_test.js) found
@@ -4881,8 +4870,7 @@ function* bootstrapParameterCISteps(fitFn, xs, ys, { iterations = 150, seed = RN
 // textbook rule of thumb. Two textbook defaults were tried and rejected on
 // this project's own data first: n^(1/3) (e.g. length 4 on a 60-row
 // dataset) and log(n) both badly under-cover — this corpus's real flagged
-// datasets run as high as phi=0.98 lag-1 autocorrelation (see the comment
-// near line ~1495), far more persistence than either formula's short
+// datasets run as high as phi=0.98 lag-1 autocorrelation, far more persistence than either formula's short
 // blocks can capture. sqrt(n) was adopted as an interim fix, but the swept
 // comparison found n/3 beats it in EVERY tested scenario (autocorrelation
 // at phi=0.3/0.5/0.7/0.9 AND heteroscedasticity, at n=30/60/120) — e.g. at
@@ -5677,8 +5665,8 @@ function yuenTrimmedMeansTest(a, b, trimFraction = 0.2) {
 }
 
 // Runs both: Welch's as the primary result, plus Shapiro-Wilk on each group
-// to say whether Welch's normality cushion is actually warranted here. Pays
-// for the (slower) permutation test when at least one group's Shapiro-Wilk
+// to say whether Welch's normality cushion is actually warranted here. Also
+// runs a recentered bootstrap test (it replaced a permutation test) when at least one group's Shapiro-Wilk
 // p-value drops below the plain 0.05 cutoff.
 //
 // Deliberately NOT reusing SW_P_STAR (0.13017) here. That number is this
@@ -5842,7 +5830,7 @@ function studentTInverseNormalApprox(p) {
 //
 // This doesn't need "fixing" (there's no bug — see autocorrelation/
 // heteroscedasticity write-ups for what an actual calibration bug looks
-// like, e.g. the Anderson-Darling fix elsewhere in this file).
+// like).
 //
 // An earlier version of this comment built a SIZE-ADJUSTED secondary
 // p-value here: detrend raw p against a curve fit to log(n) (first a
@@ -5892,9 +5880,9 @@ function studentTInverseNormalApprox(p) {
 // excluded -- see the note below): the p that gives 5% false alarms averaged over
 // sizes is 0.054 for Durbin-Watson, 0.044 for White and 0.043 for Shapiro-Wilk, and
 // at p < 0.05 each stays between about 3% and 7% at every n (flat across sizes).
-// So one value, 0.05. NOTE: the exponential fit works in log space (ln y is a
-// straight line), so with additive noise its raw-scale residuals are structured and
-// these tests flag it 27-29% of the time -- that is the tests noticing the
+// So one value, 0.05. NOTE: when this was simulated the exponential fit worked in log space (ln y is a
+// straight line; it now fits raw y), so with additive noise its raw-scale residuals were structured and
+// these tests flagged it 27-29% of the time -- that is the tests noticing the
 // mismatch, not a calibration fault.
 const GATE_P_VALUE = 0.05;
 const SW_P_STAR = 0.13017;
@@ -6134,8 +6122,8 @@ function spreadTest(xs, residuals) {
 // Laplace-approximation CI work) implicitly assumes Gaussian errors. This
 // corpus's own Anderson-Darling results show the majority of datasets are
 // NOT normal (tail-driven departures), so that assumption is worth
-// checking per-fit rather than taken for granted. These three candidate
-// error distributions are fit by exact or near-exact maximum likelihood
+// checking per-fit rather than taken for granted. The candidate error distributions
+// (Gaussian, Laplace, Student-t, and Cauchy further down) are fit by exact or near-exact maximum likelihood
 // and compared by BIC (penalizes the heavier models' extra parameters,
 // appropriate for "which distribution really explains this data" rather
 // than "which fits best no matter how many knobs it has").
@@ -6220,7 +6208,7 @@ function cauchyErrorFit(residuals) {
   return { name: 'Cauchy', k: 1, logLik: ll(gamma), params: { gamma } };
 }
 
-// Compares all three by BIC (k*ln(n) - 2*logLik, lower is better) — BIC
+// Compares all four by BIC (k*ln(n) - 2*logLik, lower is better) — BIC
 // over AIC here because the question is "which distribution is really
 // generating this", a model-identification question BIC is designed for,
 // not "which predicts best" (AIC's usual framing). A difference of 2-6 is
@@ -6261,7 +6249,7 @@ function standardNormalQuantile(p) {
 // Gives the outlier cutoffs (in RESIDUAL units, i.e. relative to whatever
 // center the caller subtracted out) implied by whichever error distribution
 // chooseErrorDistribution finds best-supported for these residuals --
-// Gaussian, Laplace, or Student-t -- instead of a fixed-multiplier rule
+// Gaussian, Laplace, or Student-t (a Cauchy pick returns null, or { unsupported } with explain: true) -- instead of a fixed-multiplier rule
 // like Tukey's 1.5*IQR. Each one has a real, known tail, so the cutoff is
 // just that distribution's own quantile at a chosen tail probability.
 //
@@ -6285,7 +6273,7 @@ function standardNormalQuantile(p) {
 // trim-then-estimate discipline every other robust method in this project
 // already follows (Least Trimmed Squares, Huber, Tukey biweight...), not
 // a one-off exception for this feature.
-function errorDistributionOutlierBounds(residuals, { tailProb = 0.003483 } = {}) {
+function errorDistributionOutlierBounds(residuals, { tailProb = 0.003483, explain = false } = {}) {
   const sorted = [...residuals].sort((a, b) => a - b);
   const quantileOfSorted = q => {
     const idx = q * (sorted.length - 1);
@@ -6316,7 +6304,7 @@ function errorDistributionOutlierBounds(residuals, { tailProb = 0.003483 } = {})
     lower = sigma * studentTInverseCDF(tailProb, nu);
     upper = sigma * studentTInverseCDF(1 - tailProb, nu);
   } else {
-    return null;
+    return explain ? { unsupported: best.name } : null; // Cauchy: tails too wide to give a useful cutoff
   }
   return { lower, upper, distributionName: best.name };
 }
@@ -6409,9 +6397,10 @@ const ROBUST_REFIT_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // legac
 //   - logarithmic: optimal 100 (95% CI 40-130, wide), but the confirmed
 //     effect actually BREAKS at +30% (130): the CI crosses zero
 //     (-10.0 to +0.76) — a narrower safety margin than the other two
-// Each threshold below sits between that family's own optimum and its
+// (History.) The old per-family values sat between each family's own optimum and its
 // confirmed-safe tightened value, same placement logic as the polynomial
-// gate's 45 (between optimal 40 and safe-tightened 48-52).
+// gate's 45 (between optimal 40 and safe-tightened 48-52). Today: exponential and power use the flat 2;
+// logarithmic uses robustRefitRawThreshold(n), so its entry below is not read.
 const ROBUST_REFIT_LOGLINEAR_THRESHOLDS = {
   exponential: ROBUST_REFIT_FLAT_DELTA_BIC,   // was 95 (optimal 80, confirmed-safe through 104)
   power: ROBUST_REFIT_FLAT_DELTA_BIC,         // was 145 (optimal 130, confirmed-safe through 169)
@@ -6463,7 +6452,7 @@ function fitRobustPolynomial(xs, ys, degree, distName, nu, iterations = 20) {
 }
 
 // The actual gate: runs chooseErrorDistribution on a plain fit's residuals
-// and, only past ROBUST_REFIT_DELTA_BIC_THRESHOLD, returns a robust refit
+// and, only past the bar (see `bar` below), returns a robust refit
 // instead. Returns the ORIGINAL fit unchanged (switched: false) otherwise —
 // callers always get something usable back. `degree` must be the plain
 // fit's own polynomial degree (fitPolynomial/runRegression already expose
@@ -6575,8 +6564,7 @@ function maybeRobustRefitLogLinear(fit, xs, ys, kind) {
 // fitPolynomial's. Separately bootstrapped (error_dist_refit_multiexp_threshold_test.js,
 // 900 synthetic trials, a contamination-severity sweep with 2 predictors):
 // optimal ΔBIC=60 (95% CI 60-80), confirmed net-positive through +30%
-// (78). 70 sits between the optimum and that confirmed-safe range, same
-// placement logic as every other gate's threshold.
+// (78). (History: the bar was 70 then; it is now the flat 2.)
 const ROBUST_REFIT_MULTIEXP_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // was 70
 
 function fitRobustMultiLinear(X, y, distName, nu, iterations = 20) {
@@ -6640,9 +6628,10 @@ function maybeRobustRefitMultiExponential(fit, X, y) {
 // simplest of the gates: IRLS directly reusing fitProportional's own
 // `weights` parameter on the original scale. Separately bootstrapped
 // (error_dist_refit_proportional_threshold_test.js, 900 synthetic trials):
-// optimal ΔBIC=60 (95% CI 26-130, wider than the other gates' but still
+// (History.) Optimal ΔBIC=60 (95% CI 26-130, wider than the other gates' but still
 // confirmed net-positive through +30%, 78). 70 sits between the optimum
-// and that confirmed-safe range, same placement logic as every other gate.
+// and that confirmed-safe range. Today maybeRobustRefitProportional uses robustRefitRawThreshold(n),
+// so the constant below is not read.
 const ROBUST_REFIT_PROPORTIONAL_DELTA_BIC_THRESHOLD = ROBUST_REFIT_FLAT_DELTA_BIC;   // was 70
 
 function fitRobustProportional(xs, ys, distName, nu, iterations = 20) {
@@ -6699,7 +6688,7 @@ function maybeRobustRefitProportional(fit, xs, ys) {
 
 // fitLogisticCurve's robust-refit gate, same spirit as the other
 // maybeRobustRefit* functions above but a different mechanism: logistic is
-// fit by gradient descent (no closed-form line to swap in an IRLS variant
+// fit by a numerical search (no closed-form line to swap in an IRLS variant
 // for), so instead of the chooseErrorDistribution/BIC approach those use,
 // this fits once, drops points whose residual sits more than k=3 robust
 // sigmas from the median, and refits on survivors if anything was dropped.

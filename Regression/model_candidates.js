@@ -28,10 +28,8 @@ const RegressionLib = (typeof module !== 'undefined' && module.exports) ? requir
 // check R² swinging very negative on a volatile dataset looks identical
 // to genuine overfitting under this measure, so it can't reliably tell
 // the two apart.)
-// Quartic/quintic are included deliberately rather than banned outright —
-// earlier experiments showed adjusted R² selection alone lets them win on
-// training data and then blow up on unseen data; the fit/check
-// extrapolation test below is what actually keeps them honest.
+// NOTE: much of what follows is history, written at different times. The CANDIDATES array below is the only
+// current list of what Auto tries (quartic, quintic and several others mentioned here are no longer in it).
 // Model types are periodically re-checked with an empirical
 // backward-elimination pass: starting from ALL candidate types (including
 // ones previously removed), repeatedly find whichever single candidate's
@@ -241,14 +239,15 @@ const CANDIDATES = [
   // between two models' scores is necessary but not sufficient for one of
   // them to be safely cuttable — always confirm on the real backtest before
   // removing, not just on the correlation number.
+  // (Both were removed from the pool later.)
   // Added after finding strong positive autocorrelation (Durbin-Watson well
   // below 1) in the residuals of this corpus's worst-extrapolating
   // datasets — none of the shapes above model serial structure directly,
   // they're all plain y=f(x) curves. AR(1) targets that gap. Its raw OLS phi
   // estimate is dangerously unstable on the small FIT windows selection uses
   // (predict() recurses, so a poorly-estimated phi near 1 diverges
-  // explosively), so fitAR1 shrinks phi toward 0 by default (see its own
-  // comment in regression.js) — validated with that shrinkage in place: adds
+  // explosively), so fitAR1 pulls phi toward a usual value (AR1_PRIOR in
+  // regression.js). The numbers that follow were measured with the earlier shrink-toward-0 rule: adds
   // this file's best median test R² found so far (0.9259, vs 0.8827 without
   // it), including a genuine fix on "Average high and low temperature by
   // day" (AR(1) now wins there, R²=0.237, vs the previous `power` pick's
@@ -282,7 +281,7 @@ const CANDIDATES = [
   // current, 0.8439 with AR(2), 0.8563 with ARMA; AR(2) gained a little on made-up series (+0.004), not
   // clearly on economic ones (ar2_arma_pool_test.js).
   //
-  // Alternative priors for AR(1)'s existing shrinkage were swept too
+  // (History: fitAR1 has since switched to AR1_PRIOR.) Alternatives to the old shrinkage were swept too
   // (shrink-toward-a-nonzero-target, a hard |phi| clip instead of
   // shrinkage, shrink-then-clip) — none beat the current shrink-toward-0,
   // k=1.5 setting on this corpus's median test R² (0.9259). One variant
@@ -360,6 +359,12 @@ const CANDIDATES = [
   // out of the pool for lack of validated benefit here.
 ];
 
+// Standard deviation, used only by the z_check gate below.
+function stddev(nums) {
+  const m = nums.reduce((s, v) => s + v, 0) / nums.length;
+  return Math.sqrt(nums.reduce((s, v) => s + (v - m) ** 2, 0) / nums.length);
+}
+
 // Splits (xs, ys) into a FIT slice (the first `fitFrac` of the data) and a
 // CHECK slice right after it (the next `checkFrac`), fits every candidate on
 // FIT alone, and scores each one on CHECK — data just past what it was fit
@@ -368,15 +373,8 @@ const CANDIDATES = [
 // needed. Returns the winning candidate plus its fit/check R² — NOT a
 // ready-to-use model, since the caller decides what to re-fit it on
 // (backtest_models.js re-fits on the fit+check data only, to leave a true
-// final test set untouched; the /regression page re-fits on all the data,
-// since there's no held-out set to protect there — just the best equation
-// to hand back).
-// Standard deviation, used only by the z_check gate below.
-function stddev(nums) {
-  const m = nums.reduce((s, v) => s + v, 0) / nums.length;
-  return Math.sqrt(nums.reduce((s, v) => s + (v - m) ** 2, 0) / nums.length);
-}
-
+// final test set untouched; the /regression page re-fits on all the data when
+// "Use full dataset" is ticked, the default, and on the first 70% when not).
 function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, tolerance, toleranceConstant = 3, maxTolerance = 0.48, gateMultiplier = 1, zCheckThreshold = 10, residualFloorFrac = 0.05, derivativeThreshold = 7, derivativeNoiseK = 1, derivativeNoiseFloor = 0.05, derivativeLookahead = 0.1, complexityOf = (candidate) => candidate.params, candidatePool = CANDIDATES, derivativeAtMaxX = true } = {}) {
   // A gate excluding AR(1)/ARIMA whenever X's spacing looks irregular (high
   // coefficient of variation of consecutive X gaps, as a proxy for "this
@@ -468,8 +466,8 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   // instead: `noiseFrac` = 1 - R² of a plain low-order polynomial fit
   // (auto-degree up to 3) on the FIT window — how much of the FIT window's
   // own variance ISN'T explained by a simple trend, regardless of what that
-  // trend's shape is. A clean dataset scores near 0 (threshold stays ~5,
-  // unchanged); a noisy one scores higher and the cap tightens toward
+  // trend's shape is. A clean dataset scores near 0 (threshold stays at the full
+  // value, now 7); a noisy one scores higher and the cap tightens toward
   // `derivativeThreshold * derivativeNoiseFloor`. This targets the actual
   // problem (does this specific dataset have enough real noise that a
   // steep-looking extrapolation is more likely overfitting than genuine
@@ -497,7 +495,7 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   // Fixes this session's worst dataset directly: "Bachelor degree men
   // salary" (real, natural noiseFrac ≈ 0.59, no synthetic noise involved)
   // goes from test R² -12.47 (exponential with offset, wrongly admitted at
-  // the flat cap of 5) to -2.91 (quadratic, correctly favored once the cap
+  // the flat cap, 5 at the time) to -2.91 (quadratic, correctly favored once the cap
   // tightens) — a real improvement, though a stronger k (2.4) pushed this
   // one dataset even further (to -0.20 via Theil-Sen) at the cost of real
   // median accuracy elsewhere on the corpus; k=1 was chosen for that
@@ -549,9 +547,9 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
       // normal cases keep using the exact metric everything else was tuned
       // against.
       // Walked forward sequentially (computeR2*Sequential) rather than
-      // plain computeR2*(..., fit.predict): every candidate except AR(1)
-      // ignores the extra "real previous y" argument and scores exactly as
-      // before, but AR(1) uses it to make a genuine one-step-ahead forecast
+      // plain computeR2*(..., fit.predict): the curve models
+      // ignore the extra "real previous y" argument and scores exactly as
+      // before, but AR(1) and ARIMA use it to make a genuine one-step-ahead forecast
       // at each CHECK row instead of a blind multi-step recursion from the
       // end of FIT — otherwise a real AR(1) candidate with a multi-row
       // CHECK window would be penalized here for a weakness that has
@@ -602,7 +600,7 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
       // previous x when x repeats), so AR(1)/ARIMA are judged on one-step forecasts, not on a blind multi-step
       // recursion that drifts away over a long check window and failed them even when they tracked the data
       // (Bachelor degree men salary: z 10.1 / 21.5 against a limit of 10, check R2 0.78 / 0.82, the best by far).
-      // Every other model ignores the extra argument. On 380 real series: +0.078 held-out R2 [0.044, 0.120].
+      // ARIMA uses it too; the curve models ignore it. On 380 real series: +0.078 held-out R2 [0.044, 0.120].
       const checkPrevYs = RegressionLib.previousYByX(lastFitY, checkXs, checkYs);
       const checkHist = RegressionLib.previousHistoryByX(checkXs, checkPrevYs);
       const zCheck = Math.max(...checkXs.map((x, i) => Math.abs(checkYs[i] - fit.predict(x, checkPrevYs[i], undefined, checkHist[i])) / fitResidualStd));
@@ -678,8 +676,8 @@ function selectByExtrapolation(xs, ys, { fitFrac = 0.5, checkFrac = 0.2, toleran
   // identical corpus results, zero winners within 20% of the edge, "tax
   // rate" at 70% of threshold); >=15 stops guarding noisy data (30% noise
   // synthetic: non-S-curve median -3.6 -> -4.4, same as no gate).
-  // Apply the derivative gate on top — same fallback philosophy. Threshold
-  // of 5 was swept empirically: tied the no-gate median exactly (0.8827)
+  // Apply the derivative gate on top — same fallback philosophy. (History: the
+  // threshold is 7 now.) An earlier threshold of 5 was swept empirically: tied the no-gate median exactly (0.8827)
   // while lifting the aggregate average from 0.0501 to 0.5704 — a strictly
   // better tradeoff than z_extrap (a similar gate using the known test-X
   // points directly), which only reached ~0.62 average by giving up real
