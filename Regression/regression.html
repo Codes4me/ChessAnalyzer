@@ -1935,7 +1935,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `  y = ${Regression.formatExponentialOffsetEquation(fit)}\n` +
             `  a (scale) = ${Regression.fmtCoef(fit.a)}\n` +
             `  b (growth/decay rate) = ${Regression.fmtCoef(fit.b)}\n` +
-            `  c (levels off toward this value) = ${Regression.fmtCoef(fit.c)}\n` +
+            `  c (${fit.b < 0 ? 'levels off toward this value at high x' : 'level at the far low-x end; the curve moves away from it'}) = ${Regression.fmtCoef(fit.c)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitExponentialOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
@@ -2049,7 +2049,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `  y = ${Regression.formatPowerOffsetEquation(fit)}\n` +
             `  a (scale) = ${Regression.fmtCoef(fit.a)}\n` +
             `  b (exponent) = ${Regression.fmtCoef(fit.b)}\n` +
-            `  c (levels off toward this value) = ${Regression.fmtCoef(fit.c)}\n` +
+            `  c (${fit.b < 0 ? 'levels off toward this value at high x' : 'value where the curve meets x = 0; it moves away from it'}) = ${Regression.fmtCoef(fit.c)}\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitPowerOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
@@ -2102,10 +2102,12 @@ document.getElementById('runBtn').addEventListener('click', () => {
       out = titlePrefix +
             `S-curve with offset\n` +
             `  y = ${Regression.formatLogisticOffsetEquation(fit)}\n` +
-            `  a (height of the rise) = ${Regression.fmtCoef(fit.a)}\n` +
+            `  a (step from one level to the other) = ${Regression.fmtCoef(fit.a)}\n` +
             `  b (steepness) = ${Regression.fmtCoef(fit.b)}\n` +
             `  c (shifts the curve left/right) = ${Regression.fmtCoef(fit.c)}\n` +
-            `  d (floor it rises from) = ${Regression.fmtCoef(fit.d)}\n` +
+            `  d (${fit.a < 0 ? 'upper' : 'lower'} level) = ${Regression.fmtCoef(fit.d)}\n` +
+            // the curve's two levels are d and d + a; the sign of b says which end of x each one is on
+            `  goes from ${Regression.fmtCoef(fit.b > 0 ? fit.d : fit.d + fit.a)} at low x to ${Regression.fmtCoef(fit.b > 0 ? fit.d + fit.a : fit.d)} at high x\n` +
             `  R² (fit quality, 0-1): ${fit.r2.toFixed(4)}`;
       ciJob = { fitFn: (rxs, rys) => Regression.fitLogisticOffset(rxs, rys, { iters: 1000 }), predict: fit.predict };
       plotScatter(fit.predict);
