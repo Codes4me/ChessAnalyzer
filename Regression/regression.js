@@ -808,6 +808,29 @@ function fitLogisticProbability(xs, ys, { iters = 8000, lr = 0.3 } = {}) {
   return { type: 'logistic-probability', a: 1, b: finalB, c: finalC, logLoss: logLoss(xs, ys, predict), r2: computeR2(xs, ys, predict), predict };
 }
 
+// Skill score for the log-loss S-curve, from the fit on ALL rows: 1 - (model's error + penalty) / error of
+// always guessing the average. Error = total log-loss, minus the part no prediction can avoid (only
+// nonzero for in-between values such as a 0.5 draw). The penalty, 2 x spread x (1 + 10 / rows), offsets a
+// fit looking better on its own rows than on new ones; spread is 1 for pure 0/1 results, smaller with
+// draws. Sized so the average score is not above the truth (simulated 15-500 rows, checked on public
+// datasets), so small datasets read low, and a single dataset can still read high.
+function computeLogLossSkill(ys, predict) {
+  const n = ys.length;
+  if (n < 15) return null; // not tested below 15 rows
+  const ybar = ys.reduce((s, v) => s + v, 0) / n;
+  const loss = (y, p) => { const q = Math.max(1e-12, Math.min(1 - 1e-12, p)); return -(y * Math.log(q) + (1 - y) * Math.log(1 - q)); };
+  let model = 0, base = 0, variance = 0;
+  ys.forEach((y, i) => {
+    const unavoidable = y > 0 && y < 1 ? loss(y, y) : 0;
+    model += loss(y, predict(i)) - unavoidable;
+    base += loss(y, ybar) - unavoidable;
+    variance += (y - ybar) ** 2 / n;
+  });
+  if (!(base > 1e-9)) return null; // every Y the same: nothing to beat
+  const penalty = 2 * (variance / (ybar * (1 - ybar))) * (1 + 10 / n);
+  return { skill: 1 - (model + penalty) / base, raw: 1 - model / base, penalty };
+}
+
 // Multinomial logistic regression (softmax regression): generalizes
 // fitLogisticProbability above from a SINGLE probability (treating
 // win/draw/loss as one "expected score" curve, which conflates win and
@@ -7254,7 +7277,7 @@ const Regression = {
   fitMultiLinear, fitMultiLeastTrimmedSquares, fitMultiExponential,
   formatMultiLinearEquation, formatMultiExponentialEquation, computeR2Multi,
   fitLogisticCurve, formatLogisticEquation,
-  fitLogisticProbability, logLoss,
+  fitLogisticProbability, logLoss, computeLogLossSkill,
   fitLogisticOffset, formatLogisticOffsetEquation,
   fitPiecewiseConstantLinear, formatPiecewiseEquation,
   fitNaturalCubicSpline, formatSplineEquation,

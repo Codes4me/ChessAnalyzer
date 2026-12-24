@@ -1692,6 +1692,12 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `  c (shifts the curve left/right) = ${Regression.fmtCoef(fit.c)}\n` +
             `  Log-loss (fit quality, lower is better): ${fit.logLoss.toFixed(4)}\n` +
             `  R² (for reference): ${fit.r2.toFixed(4)}`;
+      const skill = Regression.computeLogLossSkill(ys, i => fit.predict(xs[i]));
+      out += skill
+        ? `\n  Skill (1 = perfect, 0 = no better than guessing the average): ${skill.skill.toFixed(4)}` +
+          `\n    From all rows, lowered so that on average it does not read too high.` +
+          (ys.length < 40 ? `\n    Under 40 rows this is very rough, and usually reads low.` : '')
+        : `\n  Skill: not shown (needs at least 15 rows and Y values that differ).`;
       // Fewer gradient-descent steps than the default (8000) for the
       // bootstrap resamples only — the displayed fit above already used
       // the full 8000 for its best possible accuracy; the CI only needs
