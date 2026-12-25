@@ -808,12 +808,14 @@ function fitLogisticProbability(xs, ys, { iters = 8000, lr = 0.3 } = {}) {
   return { type: 'logistic-probability', a: 1, b: finalB, c: finalC, logLoss: logLoss(xs, ys, predict), r2: computeR2(xs, ys, predict), predict };
 }
 
-// Skill score for the log-loss S-curve, from the fit on ALL rows: 1 - (model's error + penalty) / error of
-// always guessing the average. Error = total log-loss, minus the part no prediction can avoid (only
-// nonzero for in-between values such as a 0.5 draw). The penalty, 2 x spread x (1 + 10 / rows), offsets a
-// fit looking better on its own rows than on new ones; spread is 1 for pure 0/1 results, smaller with
-// draws. Sized so the average score is not above the truth (simulated 15-500 rows, checked on public
-// datasets), so small datasets read low, and a single dataset can still read high.
+// Skill score for the log-loss S-curve, from the fit on ALL rows. raw = 1 - model's error / error of always
+// guessing the average. Error = total log-loss, minus the part no prediction can avoid (only nonzero for
+// in-between values such as a 0.5 draw). raw leans high on small data.
+// lower = a 95% lower bound on the true skill. The fit's gain over the average is first shrunk toward zero
+// (z = 3 on its square-root scale), then 3.57 x spread x (1 + 30 / rows) is taken off; spread is 1 for pure
+// 0/1 results, smaller with draws. Sized on simulated data (15-500 rows) so every group of row count and
+// trend strength had the truth at or above it at least 95% of the time; on public datasets (15-100 rows)
+// about 97%. It is very low on small data.
 function computeLogLossSkill(ys, predict) {
   const n = ys.length;
   if (n < 15) return null; // not tested below 15 rows
@@ -827,8 +829,10 @@ function computeLogLossSkill(ys, predict) {
     variance += (y - ybar) ** 2 / n;
   });
   if (!(base > 1e-9)) return null; // every Y the same: nothing to beat
-  const penalty = 2 * (variance / (ybar * (1 - ybar))) * (1 + 10 / n);
-  return { skill: 1 - (model + penalty) / base, raw: 1 - model / base, penalty };
+  const spread = variance / (ybar * (1 - ybar));
+  const gain = Math.max(0, base - model);
+  const kept = spread * 0.5 * Math.max(0, Math.sqrt(2 * gain / spread) - 3) ** 2;
+  return { raw: 1 - model / base, lower: (kept - 3.57 * spread * (1 + 30 / n)) / base };
 }
 
 // Multinomial logistic regression (softmax regression): generalizes
@@ -1461,8 +1465,10 @@ function computeR2FullVarianceSequential(allYs, startY, testXs, testYs, predict)
 // (1 + 2.55 / test rows): on 396 datasets with random splits this brought the median skill of each
 // size group close to the median ordinary R^2 (r2_size_correction_forms_test.py). It was fitted on
 // random splits and on medians, so for a single last-30% split treat it as a rough, stricter reading.
+// c is the number in that formula. The page passes a per-model one (SKILL_ADJUST) for tested models, hand-picked or Auto's winner;
+// everything else uses 2.55.
 // Returns null when the average already hits every test row exactly but the model does not.
-function computeSkillSequential(trainYs, testXs, testYs, predict) {
+function computeSkillSequential(trainYs, testXs, testYs, predict, c = 2.55) {
   const trainMean = trainYs.reduce((a, v) => a + v, 0) / trainYs.length;
   const prevYs = previousYByX(trainYs[trainYs.length - 1], testXs, testYs);
   let ssRes = 0, ssBase = 0;
@@ -1473,7 +1479,7 @@ function computeSkillSequential(trainYs, testXs, testYs, predict) {
   }
   if (ssBase === 0 && ssRes !== 0) return null;
   const skill = ssBase === 0 ? 1 : 1 - ssRes / ssBase;
-  return { skill, adjusted: 1 - (1 + 2.55 / testXs.length) * (1 - skill) };
+  return { skill, adjusted: 1 - (1 + c / testXs.length) * (1 - skill) };
 }
 
 // Fits y = a * e^(b*x) — steady growth/decay by a constant percentage each
