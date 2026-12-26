@@ -1482,6 +1482,44 @@ function computeSkillSequential(trainYs, testXs, testYs, predict, c = 2.55) {
   return { skill, adjusted: 1 - (1 + c / testXs.length) * (1 - skill) };
 }
 
+// Test-size adjustment number per model, sized on made-up data so that the adjusted skill's average was not
+// more than 0.005 above the true skill (the higher of two tuning batches, rounded up; a few groups still read
+// up to about 0.04 high on fresh data). Models and settings not tested keep 2.55.
+const SKILL_ADJUST = { reciprocal: 0.3, ar1: 0.9, ar2: 0.9, logarithmic: 1.2, power: 1.3, 'power-offset': 1.3,
+  exponential: 1.4, linear: 1.4, 'theil-sen': 1.5, 'exp-offset': 1.5, 'logistic-curve': 1.7, quadratic: 2.9,
+  arima: 3.7, cubic: 4.8, proportional: 8.4 };
+// Auto's winner (by candidate name) -> the same table.
+const SKILL_ADJUST_AUTO = { 'quadratic (degree 2)': 'quadratic', 'S-curve (logistic)': 'logistic-curve',
+  logarithmic: 'logarithmic', power: 'power', 'power with offset': 'power-offset',
+  'Theil-Sen (robust line)': 'theil-sen', 'AR(1)': 'ar1', ARIMA: 'arima' };
+function skillAdjustForAuto(candidateName) {
+  return SKILL_ADJUST[SKILL_ADJUST_AUTO[candidateName]] || 2.55;
+}
+
+// Robust refit gate — covers the log-linear family (exponential,
+// power, logarithmic) via maybeRobustRefitLogLinear, quadratic (fitPolynomial's
+// output, identified by having a `degree` instead of a `type` —
+// fitPolynomial doesn't set `type`) via the same maybeRobustRefit the
+// manual "Curve fit" path uses on identical data,
+// and S-curve/logistic via maybeRobustRefitLogistic (MAD pre-trim —
+// see its own comment in regression.js for why that beat the other
+// three candidates tested: Huber, Tukey biweight, LTS-style). Before
+// this, Auto-selection's quadratic and S-curve winners skipped the
+// gate entirely — a dataset with one bad outlier row got a plain fit
+// with no warning through Auto-selection, while picking the same
+// model manually would trigger it.
+function applyRobustRefit(fit, fitXs, fitYs) {
+  let robust = null;
+  if (fit.type === 'exponential' || fit.type === 'power' || fit.type === 'logarithmic') {
+    robust = maybeRobustRefitLogLinear(fit, fitXs, fitYs, fit.type);
+  } else if (fit.type === undefined && fit.degree !== undefined) {
+    robust = maybeRobustRefit(fit, fitXs, fitYs, fit.degree);
+  } else if (fit.type === 'logistic-curve') {
+    robust = maybeRobustRefitLogistic(fit, fitXs, fitYs);
+  }
+  return robust && robust.switched ? { fit: robust.fit, note: `\n  Robust refit: ${robust.reason}` } : { fit, note: '' };
+}
+
 // Fits y = a * e^(b*x) — steady growth/decay by a constant percentage each
 // step. Linearized as ln(y) = ln(a) + b*x, so it reuses the straight-line
 // fit above; only works when every Y is positive (e^anything is never <= 0).
@@ -3489,6 +3527,91 @@ function fitConnectDots(xs, ys, { clampMargin = 0.1 } = {}) {
 
 function formatConnectDotsEquation(fit) {
   return `straight lines between neighbouring points (sorted by x); past the ends the end line continues but predictions are capped at the data's y range +/- ${(100 * fit.clampMargin).toFixed(0)}%`;
+}
+
+// Two-sided fade, for filling gaps: a straight base line (Theil-Sen on up to 2000 sampled pairs) plus how
+// far the neighbouring rows on BOTH sides sit from it, split by distance so the closer row counts more.
+// That part fades as e^(-k * distance to the nearest row, in typical x steps), so the weight is 1 or less.
+// k is picked by hiding rows (grid below), with a push toward 0 (= connect-the-dots); without the push it
+// often did worse than connect-the-dots. Against connect-the-dots, overall error over 2% lower / higher:
+// data.txt 30% / 9% of cases, synthetic series 5% / 5%. Passes through every row; past the ends the end
+// row's pull fades toward the line. Rows sharing an x are averaged.
+const TWO_SIDED_SPEEDS = [0, 0.01, 0.03, 0.1, 0.2, 0.35, 0.6, 1, 2, 4];
+const TWO_SIDED_PRIOR_SD = 2; // spread of the prior on ln(k + 0.01), centred on k = 0
+function fitAR1TwoSided(xs, ys) {
+  const sums = new Map();
+  xs.forEach((x, i) => { const s = sums.get(x) || [0, 0]; sums.set(x, [s[0] + ys[i], s[1] + 1]); });
+  const tx = [...sums.keys()].sort((a, b) => a - b), ty = tx.map(x => sums.get(x)[0] / sums.get(x)[1]);
+  const n = tx.length;
+  if (n < 3) throw new Error('Two-sided fade needs at least 3 different x values.');
+  // Returns x -> [base line, blended neighbour distance from it, distance to the nearest row in steps].
+  const prepare = (px, py) => {
+    const base = fitTheilSen(px, py, { maxPairs: 2000 }).predict;
+    const r = py.map((v, i) => v - base(px[i]));
+    const step = median(px.slice(1).map((v, i) => v - px[i]));
+    return (x) => {
+      // j = first row to the right of x
+      let lo = 0, j = px.length;
+      while (lo < j) { const mid = (lo + j) >> 1; if (px[mid] > x) j = mid; else lo = mid + 1; }
+      const l = j - 1;
+      const d1 = l >= 0 ? (x - px[l]) / step : Infinity, d2 = j < px.length ? (px[j] - x) / step : Infinity;
+      const w = d2 === Infinity ? 1 : d1 === Infinity ? 0 : d2 / (d1 + d2);
+      return [base(x), w * (l >= 0 ? r[l] : 0) + (1 - w) * (j < px.length ? r[j] : 0), Math.min(d1, d2)];
+    };
+  };
+  const loss = TWO_SIDED_SPEEDS.map(() => 0);
+  let hidden = 0;
+  for (let fold = 0; fold < 5; fold++) {
+    const keep = [], out = [];
+    for (let i = 0; i < n; i++) (i > 0 && i < n - 1 && i % 5 === fold ? out : keep).push(i);
+    if (!out.length) continue;
+    const at = prepare(keep.map(i => tx[i]), keep.map(i => ty[i]));
+    for (const i of out) {
+      const [base, pull, d] = at(tx[i]);
+      TWO_SIDED_SPEEDS.forEach((k, m) => { loss[m] += (ty[i] - base - Math.exp(-k * d) * pull) ** 2; });
+      hidden++;
+    }
+  }
+  const cost = TWO_SIDED_SPEEDS.map((k, m) => hidden * Math.log(loss[m] + 1e-300) +
+    (Math.log((k + 0.01) / 0.01) / TWO_SIDED_PRIOR_SD) ** 2);
+  const speed = TWO_SIDED_SPEEDS[cost.indexOf(Math.min(...cost))];
+  const full = prepare(tx, ty);
+  const predict = (x) => {
+    const [base, pull, d] = full(x);
+    return d === 0 ? base + pull : base + Math.exp(-speed * d) * pull;
+  };
+  return { type: 'ar1-two-sided', speed, step: median(tx.slice(1).map((v, i) => v - tx[i])), predict, n };
+}
+
+// Skill at filling a gap of `run` rows: 1 - (squared error on hidden rows) / (squared error of guessing the
+// average of the rows kept that round). Inside rows only (hiding an end row would be extrapolating): they are
+// cut into runs of `run` rows and every 5th run is hidden in turn, so each inside row is scored once. Rows
+// sharing an x are averaged. Returns null when there are too few rows.
+function gapSkill(xs, ys, fitFn, run = 1) {
+  const sums = new Map();
+  xs.forEach((x, i) => { const s = sums.get(x) || [0, 0]; sums.set(x, [s[0] + ys[i], s[1] + 1]); });
+  const sx = [...sums.keys()].sort((a, b) => a - b), sy = sx.map(x => sums.get(x)[0] / sums.get(x)[1]);
+  const n = sx.length, runs = Math.ceil((n - 2) / run);
+  if (n < 10 || runs < 3) return null;
+  const folds = Math.min(5, runs);
+  let ssRes = 0, ssBase = 0;
+  for (let k = 0; k < folds; k++) {
+    const trX = [], trY = [], teX = [], teY = [];
+    for (let i = 0; i < n; i++) {
+      const hide = i > 0 && i < n - 1 && Math.floor((i - 1) / run) % folds === k;
+      (hide ? teX : trX).push(sx[i]); (hide ? teY : trY).push(sy[i]);
+    }
+    if (trX.length < 4) return null;
+    let predict;
+    try { predict = fitFn(trX, trY).predict; } catch (e) { return null; }
+    const mean = trY.reduce((a, v) => a + v, 0) / trY.length;
+    for (let j = 0; j < teX.length; j++) {
+      ssRes += (teY[j] - predict(teX[j])) ** 2;
+      ssBase += (teY[j] - mean) ** 2;
+    }
+  }
+  if (!(ssBase > 0) || !Number.isFinite(ssRes)) return null;
+  return 1 - ssRes / ssBase;
 }
 
 // Interleaved cross-validation: every f-th row (starting at each offset in
@@ -7305,13 +7428,13 @@ const Regression = {
   previousYByX, previousHistoryByX, withBendPrior, fitSinusoidalTrend, runSteps, bootstrapParameterCISteps, chooseParameterCISteps, sieveBootstrapSlopeInterval, sieveStretchFactor, boundsHorizonCheck, fitConstantStat, meanOrZeroDecision, formatConstantStatEquation, parseRowWindow, parseModelListCsv,
   fitPersistenceDrift, formatPersistenceDriftEquation,
   fitAR1, formatAR1Equation, fitARX, formatARXEquation,
-  fitConnectDots, formatConnectDotsEquation, interleavedCvR2, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
+  fitConnectDots, formatConnectDotsEquation, interleavedCvR2, gapSkill, fitAR1TwoSided, fitInterpolationAuto, fitLoess, interpolationIntervalBuilder,
   fitAR2, formatAR2Equation,
   fitARMA11, formatARMA11Equation,
   fitARIMA, formatARIMAEquation, fitARIMAAuto,
   fitSARIMA, formatSARIMAEquation, fitSARIMAAuto, detectSeasonalPeriod,
   fitProphetStyle, formatProphetEquation, fitProphetStyleAuto,
-  computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeSkillSequential, computeR2Weighted, computeR2MultiWeighted,
+  computeR2, computeR2FullVariance, computeR2Sequential, computeR2FullVarianceSequential, computeSkillSequential, SKILL_ADJUST, skillAdjustForAuto, applyRobustRefit, computeR2Weighted, computeR2MultiWeighted,
   shapiroWilkTest, shapiroWilkWhitenedTest, spreadTest, shapiroWilkLooksNonNull, whiteLooksNonNull, durbinWatsonLooksNonNull, SW_P_STAR, WHITE_P_STAR, DW_P_STAR, GATE_P_VALUE, durbinWatsonTest, durbinWatsonOneSidedTest, durbinWatsonGateTest, fitParamCount, whiteTest, knnPredictionInterval,
   welchTTest, recenteredBootstrapMeanDiffTest, grubbsOutlierTest, yuenTrimmedMeansTest, twoSampleMeanTest, formatTwoSampleMeanTest,
   fDistributionCDF, overallFTest, formatFTest,

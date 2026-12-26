@@ -175,29 +175,28 @@ function evaluateDataset(group, selectionOptions = {}) {
   // before their defining feature was visible, making a flat/monotonic
   // model look like the safer extrapolator even when the data was
   // genuinely, say, a parabola.
-  let selection;
-  try {
-    selection = selectByExtrapolation(xs, ys, { fitFrac: 0.5, checkFrac: 0.2, ...selectionOptions });
-  } catch (e) {
-    return { title: group.title, n, skipped: true, reason: e.message };
-  }
-
   // Now that the model TYPE is chosen, re-fit it on the full training pool
-  // (fit half + check half together) — no reason to leave that data on the
-  // table for the final model — and score that against the true held-out
-  // last 30%. This CAN fail even though selection just succeeded: a
-  // candidate's .fit() is only run on the FIT half during selection (the
-  // CHECK half is only ever used through .predict(), which doesn't
-  // validate anything) — so a model requiring e.g. every Y > 0 can pass
-  // selection on an all-positive FIT half, then blow up here once the
-  // CHECK half's points (which might dip to zero or negative) are folded
-  // into the full training pool it's refit on.
-  let finalFit;
-  try {
-    finalFit = selection.candidate.fit(trainXs, trainYs);
-  } catch (e) {
-    return { title: group.title, n, skipped: true, reason: `${selection.name} passed model selection but failed on the final refit: ${e.message}` };
+  // (fit half + check half together). That refit can fail even though selection
+  // succeeded (e.g. a zero Y in the check half breaks a model that needs Y > 0),
+  // so, like the page, drop that candidate and take the next best.
+  let pool = selectionOptions.candidatePool || CANDIDATES;
+  let selection = null, finalFit = null;
+  while (!finalFit) {
+    try {
+      selection = selectByExtrapolation(xs, ys, { fitFrac: 0.5, checkFrac: 0.2, ...selectionOptions, candidatePool: pool });
+    } catch (e) {
+      return { title: group.title, n, skipped: true, reason: e.message };
+    }
+    try {
+      finalFit = selection.candidate.fit(trainXs, trainYs);
+    } catch (e) {
+      pool = pool.filter(c => c.name !== selection.candidate.name);
+      if (!pool.length) return { title: group.title, n, skipped: true, reason: `every candidate failed to refit: ${e.message}` };
+    }
   }
+  // The page's robust refit: redo the fit without outliers when they would skew it.
+  finalFit = Regression.applyRobustRefit(finalFit, trainXs, trainYs).fit;
+
   // Sequential (walk-forward): every candidate except AR(1) ignores the
   // extra "real previous y" argument and scores exactly as before; AR(1)
   // uses it to forecast one real step at a time instead of a blind
@@ -234,11 +233,12 @@ function evaluateDataset(group, selectionOptions = {}) {
     persistenceDriftR2 = Regression.computeR2(testXs, testYs, driftFit.predict);
   } catch (e) { /* leave null — e.g. every training X identical */ }
 
-  const skill = Regression.computeSkillSequential(trainYs, testXs, testYs, finalFit.predict);
+  const adjustBy = Regression.skillAdjustForAuto(selection.candidate.name);
+  const skill = Regression.computeSkillSequential(trainYs, testXs, testYs, finalFit.predict, adjustBy);
 
   return {
     title: group.title, n, adjustedSkill: skill && skill.adjusted, skill: skill && skill.skill, fitLen: selection.fitLen, checkLen: selection.checkLen, testLen,
-    model: selection.name, fitR2: selection.fitR2, checkR2: selection.checkR2, testR2, testR2FullVariance,
+    model: selection.name, adjustBy, fitR2: selection.fitR2, checkR2: selection.checkR2, testR2, testR2FullVariance,
     persistenceR2, persistenceDriftR2,
     beatsPersistence: persistenceR2 === null ? null : testR2 > Math.max(persistenceR2, persistenceDriftR2 ?? -Infinity),
   };
@@ -320,7 +320,7 @@ function main() {
   const skills = evaluated.filter(r => r.skill !== null);
   if (skills.length) {
     lines.push(`MEDIAN SKILL (vs guessing the training average): ${median(skills.map(r => r.skill)).toFixed(4)}`);
-    lines.push(`MEDIAN SKILL, ADJUSTED FOR TEST SIZE (1 + 2.55 / test rows): ${median(skills.map(r => r.adjustedSkill)).toFixed(4)}`);
+    lines.push(`MEDIAN SKILL, ADJUSTED FOR TEST SIZE (1 + c / test rows, c set by the winning model): ${median(skills.map(r => r.adjustedSkill)).toFixed(4)}`);
     lines.push('');
   }
   lines.push('Persistence baselines (standard time-series sanity check — do nothing but');
@@ -338,6 +338,7 @@ function main() {
       lines.push(`  ${r.title}`);
       lines.push(`    rows: ${r.n} (fit ${r.fitLen} / check ${r.checkLen} / test ${r.testLen})   model: ${r.model}`);
       lines.push(`    fit R²: ${r.fitR2.toFixed(4)}   check (extrapolation) R²: ${r.checkR2.toFixed(4)}   test R²: ${r.testR2.toFixed(4)}   test R² (full-variance): ${r.testR2FullVariance.toFixed(4)}`);
+      if (r.skill !== null) lines.push(`    skill: ${r.skill.toFixed(4)}   adjusted (c = ${r.adjustBy}): ${r.adjustedSkill.toFixed(4)}`);
       const persistStr = r.persistenceR2 === null ? 'n/a' : r.persistenceR2.toFixed(4);
       const driftStr = r.persistenceDriftR2 === null ? 'n/a' : r.persistenceDriftR2.toFixed(4);
       const flag = r.beatsPersistence === false ? '  <-- LOSES to a persistence baseline' : '';
