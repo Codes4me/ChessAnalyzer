@@ -3646,9 +3646,9 @@ function interleavedCvR2(xs, ys, fitFn, folds = 5) {
 }
 
 // Auto interpolation: picks the best of connect-the-dots (clamped 10%), AR(1),
-// natural cubic spline and LOESS by interleaved cross-validation on the data it
-// is given: the highest out-of-fold R² wins, ties going to AR(1), then
-// connect-the-dots, then LOESS, then spline. A model that can't be fit (too few
+// natural cubic spline, LOESS and Two-sided fade by interleaved cross-validation
+// on the data it is given: the highest out-of-fold R² wins, ties going to AR(1),
+// then connect-the-dots, then LOESS, then spline, then Two-sided fade. A model that can't be fit (too few
 // rows, etc.) is skipped. With fewer than 6 rows it is connect-the-dots alone.
 // Study (cv_pool_test.js): on the real corpus the 4-model pool was never worse
 // than connect-the-dots + AR(1) alone (trimmed R² 0.9792 vs 0.9785, tiny); on
@@ -3656,7 +3656,10 @@ function interleavedCvR2(xs, ys, fitFn, folds = 5) {
 // almost nothing at zero noise, and on a wiggly multi-wave curve cross-validation
 // correctly rejected the smoothers. Real-corpus gain is small; the synthetic
 // gain only applies to data with genuinely independent noise.
-function fitInterpolationAuto(xs, ys) {
+// Two-sided fade was added later. Hiding blocks of 1/3/6 rows, squared error with
+// it vs without: data.txt 28% / 30% / 6% lower, synthetic 4% / 7% / 1% lower, 0-1
+// data about the same (1% higher at most), past the end no clear difference.
+function fitInterpolationAuto(xs, ys, { twoSided = true } = {}) {
   const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
   const sx = order.map(i => xs[i]), sy = order.map(i => ys[i]);
   const cd = fitConnectDots(xs, ys);
@@ -3666,6 +3669,7 @@ function fitInterpolationAuto(xs, ys) {
     { key: 'lo', name: 'LOESS', fit: fitLoess },
     { key: 'sp', name: 'natural cubic spline', fit: (x, y) => fitNaturalCubicSpline(x, y) },
   ];                                                      // order = tie-break preference
+  if (twoSided) cands.push({ key: 'ts', name: 'two-sided fade', fit: fitAR1TwoSided });
   const scores = {};
   let best = null;
   for (const c of cands) {
@@ -3681,7 +3685,7 @@ function fitInterpolationAuto(xs, ys) {
     type: 'interpolation-auto',
     chosen: best.name,
     cvR2: best.cv,
-    cvScores: { 'connect-the-dots (clamped 10%)': scores.cd, 'AR(1)': scores.ar, 'LOESS': scores.lo, 'natural cubic spline': scores.sp },
+    cvScores: { 'connect-the-dots (clamped 10%)': scores.cd, 'AR(1)': scores.ar, 'LOESS': scores.lo, 'natural cubic spline': scores.sp, ...(twoSided ? { 'two-sided fade': scores.ts } : {}) },
     fit: chosenFit,
     predict: (x, ...known) => chosenFit.predict(x, ...known),
   };
@@ -6956,13 +6960,46 @@ function madFilterNeighbors(neigh) {
 // outlier-robustness is untouched: width still stays close to flat under
 // 0-20% contaminated neighbors (it grows mildly, as it should, rather than
 // ballooning), and coverage holds at or above nominal throughout.
-function knnPredictionInterval(xs, ys, predict, queryX, { K = 12, rate = 3.5, confidence = 0.95 } = {}) {
+// K = null means automatic: 12 rows or a tenth of the data, whichever guesses left-out rows better. A fixed 12 is a
+// tiny, jumpy sample of a big noisy dataset, but a tenth smears over a sharp jump or a smooth bend. The outlier
+// filter is skipped for yes/no data (it throws away the rarer answer) and from 500 rows (without it the 95% range
+// covered closer to 95% there).
+function knnAutoK(xs, ys, predict, rate, keepAll) {
+  const n = xs.length, big = Math.round(n / 10);
+  if (big <= 12) return 12;
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const x = order.map(i => xs[i]), y = order.map(i => ys[i]);
+  const curve = x.map(v => predict(v)), r = y.map((v, i) => v - curve[i]);
+  const probes = Math.min(150, n), loss = [0, 0];
+  for (let p = 0; p < probes; p++) {
+    const i = Math.floor((p + 0.5) * n / probes);
+    // walk outwards from row i (left out) to collect its nearest rows
+    const near = [];
+    for (let lo = i - 1, hi = i + 1; near.length < big && (lo >= 0 || hi < n);) {
+      const j = hi >= n || (lo >= 0 && x[i] - x[lo] <= x[hi] - x[i]) ? lo-- : hi++;
+      near.push({ r: r[j], dist: Math.abs(x[j] - x[i]) });
+    }
+    [12, big].forEach((K, m) => {
+      const some = near.slice(0, K), use = keepAll ? some : madFilterNeighbors(some);
+      const maxD = Math.max(...use.map(v => v.dist), 1e-12);
+      let sw = 0, s = 0;
+      for (const v of use) { const w = Math.exp(-rate * v.dist / maxD); sw += w; s += w * v.r; }
+      loss[m] += (y[i] - curve[i] - s / sw) ** 2;
+    });
+  }
+  return loss[1] < loss[0] ? big : 12;
+}
+
+function knnPredictionInterval(xs, ys, predict, queryX, { K = null, rate = 3.5, confidence = 0.95 } = {}) {
   const n = xs.length;
+  const keepAll = n >= 500 || ys.every(y => y === 0 || y === 0.5 || y === 1);
+  if (K === null) K = knnAutoK(xs, ys, predict, rate, keepAll);
   const kUse = Math.min(K, n);
   if (kUse < 2) return null;
   const residuals = xs.map((x, i) => ({ r: ys[i] - predict(x), dist: Math.abs(x - queryX) }));
   residuals.sort((a, b) => a.dist - b.dist);
-  const neigh = madFilterNeighbors(residuals.slice(0, kUse));
+  const nearest = residuals.slice(0, kUse);
+  const neigh = keepAll ? nearest : madFilterNeighbors(nearest);
   const maxD = Math.max(...neigh.map(x => x.dist), 1e-12);
   const w = neigh.map(x => Math.exp(-rate * x.dist / maxD));
   const sumW = w.reduce((a, b) => a + b, 0);

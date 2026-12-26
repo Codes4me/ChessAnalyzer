@@ -136,7 +136,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
       <option value="prophet">Prophet-style (auto changepoints + seasonality): trend bends + repeating cycle</option>
     </optgroup>
     <optgroup label="Interpolation (fill in between rows)">
-      <option value="interp-auto">Auto interpolation (connect-the-dots, AR(1), LOESS or spline — picked by cross-validation)</option>
+      <option value="interp-auto">Auto interpolation (connect-the-dots, AR(1), LOESS, spline or two-sided fade — picked by cross-validation)</option>
       <option value="connect-dots">Connect the dots (straight lines between points, clamped 10%)</option>
       <option value="ar1-two-sided">Two-sided fade (like connect the dots, but can lean toward a straight line in gaps)</option>
       <option value="loess">LOESS (local straight-line fit, smooths noise; span picked automatically)</option>
@@ -238,7 +238,7 @@ Trial B&#10;1&#9;\left[0.5,1,1.5,2\right]&#10;2&#9;\left[-11794,-23112,-33954,-4
   <label title="Uses the fit you just ran, plus the K nearest training points' residuals (weighted by distance) to estimate a spread for this one new point — different from the confidence interval above, which describes uncertainty in the fit line itself, not in a single new prediction.">Predict at X:</label>
   <input type="text" inputmode="decimal" id="knnPredictX" style="width:120px" placeholder="number or date">
   <label>K:</label>
-  <input type="number" id="knnK" value="12" min="2" max="50" style="width:55px">
+  <input type="number" id="knnK" value="" placeholder="auto" min="2" style="width:55px" title="How many nearby rows the local correction and interval use. Blank = automatic: 12, or a tenth of the rows if that guesses left-out rows better.">
   <label>distance decay rate:</label>
   <input type="number" id="knnRate" value="3.5" min="0" max="50" step="0.1" style="width:60px">
   <button id="knnPredictBtn">Predict</button>
@@ -2214,7 +2214,7 @@ document.getElementById('runBtn').addEventListener('click', () => {
             `Auto interpolation -- picked: ${fit.chosen}\n` +
             `  Cross-validated R² (rows held out in turns, up to 5 groups -- how well each fills gaps):\n` +
             Object.entries(fit.cvScores).map(([name, v]) => `    ${(name + ':').padEnd(34)}${fmt(v)}`).join('\n') + '\n' +
-            `  Rule: highest cross-validated R² wins; ties go to AR(1), then connect-the-dots, then LOESS, then spline. Fewer than 6 rows: connect-the-dots.`;
+            `  Rule: highest cross-validated R² wins; ties go to AR(1), then connect-the-dots, then LOESS, then spline, then two-sided fade. Fewer than 6 rows: connect-the-dots.`;
       out += gapSkillText(xs, ys, (a, b) => window.Regression.fitInterpolationAuto(a, b));
       plotScatter(fit.predict);
       lastFitIsInterpolator = true;
@@ -2517,7 +2517,7 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
     resultEl.textContent = `Predicted Y at x=${xLabel || queryX}: ${lastPredictFn(queryX).toFixed(4)}\n(${from} No prediction interval past the data.)`;
     return;
   }
-  const K = parseInt(document.getElementById('knnK').value, 10);
+  const K = parseInt(document.getElementById('knnK').value, 10) || null; // blank = automatic
   const rate = parseFloat(document.getElementById('knnRate').value);
   if (!Number.isFinite(queryX)) { resultEl.textContent = 'Enter a valid X value.'; return; }
   if (lastIntervalFitFn) {
@@ -2556,11 +2556,14 @@ document.getElementById('knnPredictBtn').addEventListener('click', () => {
   }
   const pi = Regression.knnPredictionInterval(lastFitXs, lastFitYs, lastPredictFn, queryX, { K, rate });
   if (!pi) { resultEl.textContent = 'Not enough data points for a KNN interval.'; return; }
+  // The local correction is added on top of the (already bounded) curve, so cap the result and the interval again.
+  const cap = v => lastBoundsSpec ? window.Regression.clampToBounds(lastBoundsSpec, queryX, v) : v;
   const curveValue = lastPredictFn(queryX), correction = pi.pointEstimate - curveValue;
+  const guess = cap(pi.pointEstimate);
   resultEl.textContent =
-    `Predicted Y at x=${xLabel || queryX}: ${pi.pointEstimate.toFixed(4)}\n` +
-    `  = ${curveValue.toFixed(4)} from the fitted model ${correction < 0 ? '-' : '+'} ${Math.abs(correction).toFixed(4)} local correction (how far the ${pi.K} nearest rows sit from it)\n` +
-    `95% prediction interval (K=${pi.K} nearest-by-x residuals, decay rate=${pi.rate}): [${pi.lower.toFixed(4)}, ${pi.upper.toFixed(4)}]`;
+    `Predicted Y at x=${xLabel || queryX}: ${guess.toFixed(4)}\n` +
+    `  = ${curveValue.toFixed(4)} from the fitted model ${correction < 0 ? '-' : '+'} ${Math.abs(correction).toFixed(4)} local correction (how far the ${pi.K} nearest rows sit from it)${guess === pi.pointEstimate ? '' : ', then held at your bound'}\n` +
+    `95% prediction interval (K=${pi.K} nearest-by-x residuals, decay rate=${pi.rate}): [${cap(pi.lower).toFixed(4)}, ${cap(pi.upper).toFixed(4)}]`;
 });
 </script>
 
